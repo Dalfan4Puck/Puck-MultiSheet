@@ -127,10 +127,6 @@ namespace PHLPracticeModPack
             VisualElement body = shell.Q<VisualElement>("CollapsibleBody");
             if (body == null) return;
 
-            AddKeybindRow(host, body, embedded, "spawn",
-                "Spawn puck",
-                () => MultiSheetClientSettings.SpawnPuckKey,
-                v => MultiSheetClientSettings.SpawnPuckKey = v);
             AddKeybindRow(host, body, embedded, "role",
                 "Switch between Skater / Goalie",
                 () => MultiSheetClientSettings.ToggleRoleKey,

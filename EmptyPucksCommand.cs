@@ -19,14 +19,14 @@ namespace PHLPracticeModPack
             if (command != "/ep" && command != "/emptypucks" && command != "/clearpucks")
                 return false;
 
-            PuckManager puckManager = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager puckManager = PuckSingletons.Get<PuckManager>();
             if (puckManager == null)
             {
                 broadcast = "Could not find puck manager.";
                 return true;
             }
 
-            List<Puck> pucks = puckManager.GetPucks(true);
+            IReadOnlyList<Puck> pucks = PuckRegistry.GetPucks(true);
             if (pucks == null || pucks.Count == 0)
             {
                 broadcast = "No pucks to clear.";
@@ -44,7 +44,7 @@ namespace PHLPracticeModPack
                 CustomLevelPlugin.ProtectedPucks.Remove(puck);
                 try
                 {
-                    puckManager.Server_DespawnPuck(puck);
+                    PuckApiCompat.DespawnPuck(puck);
                     cleared++;
                 }
                 catch
@@ -58,25 +58,25 @@ namespace PHLPracticeModPack
                 }
             }
 
-            int after = puckManager.GetPucks(true)?.Count ?? 0;
+            int after = PuckRegistry.GetPucks(true)?.Count ?? 0;
             string who = ResolveUsername(clientId);
             broadcast = who + " cleared " + cleared + " puck(s), kept " + after +
                         " closest to players (was " + before + ").";
             return true;
         }
 
-        private static HashSet<Puck> FindClosestPuckPerPlayer(List<Puck> pucks)
+        private static HashSet<Puck> FindClosestPuckPerPlayer(IReadOnlyList<Puck> pucks)
         {
             var keep = new HashSet<Puck>();
             NetworkManager nm = NetworkManager.Singleton;
-            PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+            PlayerManager pm = PuckSingletons.Get<PlayerManager>();
             if (nm == null || pm == null) return keep;
 
             IReadOnlyList<ulong> clientIds = nm.ConnectedClientsIds;
             for (int c = 0; c < clientIds.Count; c++)
             {
                 ulong clientId = clientIds[c];
-                Player player = pm.GetPlayerByClientId(clientId);
+                Player player = PlayerRegistry.GetPlayerByClientId(clientId);
                 if (player == null || player.Stick == null) continue;
 
                 Vector3 bladePos;
@@ -106,12 +106,10 @@ namespace PHLPracticeModPack
         {
             try
             {
-                Player player = MonoBehaviourSingleton<PlayerManager>.Instance?
-                    .GetPlayerByClientId(clientId);
+                Player player = PlayerRegistry.GetPlayerByClientId(clientId);
                 if (player?.Username != null)
                 {
-                    FixedString32Bytes name = player.Username.Value;
-                    string s = name.ToString();
+                    string s = player.Username;
                     if (!string.IsNullOrEmpty(s)) return s;
                 }
             }

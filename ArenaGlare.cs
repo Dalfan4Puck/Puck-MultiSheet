@@ -89,7 +89,7 @@ namespace PHLPracticeModPack
             {
                 ReflectionProbe probe = found[i];
                 if (probe == null) continue;
-                int id = probe.GetInstanceID();
+                int id = probe.GetEntityId().GetHashCode();
                 if (!knownProbeIds.Add(id)) continue;
 
                 probes.Add(new ProbeSnapshot
@@ -124,7 +124,7 @@ namespace PHLPracticeModPack
         {
             if (mat == null || !mat.HasProperty(property)) return;
 
-            int key = Hash(mat.GetInstanceID(), property);
+            int key = Hash(mat.GetEntityId().GetHashCode(), property);
             if (!knownFloatKeys.Add(key)) return;
 
             float original = mat.GetFloat(property);

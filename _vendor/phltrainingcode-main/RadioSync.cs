@@ -49,6 +49,8 @@ public static class RadioSync
     private static bool fetchStarted;
     private static bool usingRemotePlaylist;
     private static float nextStateBroadcastAt;
+    /// <summary>Unscaled time when a real listener was first present for the current track.</summary>
+    private static float noDurationListenerSince = -1f;
     private static string apiBase = RadioApiUtil.DefaultApiBase;
     private static MonoBehaviour refreshHost;
 
@@ -77,6 +79,7 @@ public static class RadioSync
         fetchStarted = false;
         usingRemotePlaylist = false;
         nextStateBroadcastAt = 0f;
+        noDurationListenerSince = -1f;
         refreshHost = null;
     }
 
@@ -580,6 +583,7 @@ public static class RadioSync
         // 24/7 station: the clock always runs. The gap gives clients time to decode
         // the (usually prefetched) file; a negative seek means "starts soon".
         trackStartServerTime = NowServerTime() + InterTrackGapSeconds;
+        noDurationListenerSince = -1f;
         clockStarted = true;
         skipVotes.Clear();
         restartVotes.Clear();
@@ -674,13 +678,26 @@ public static class RadioSync
 
         if (!durations.TryGetValue(currentTrackId, out float duration))
         {
-            // No verified length yet. With listeners connected, allow a full
-            // download+decode+report round-trip before treating the track as broken;
-            // with nobody listening, rotate on a coarse fallback so the station keeps moving.
-            float limit = CountEligibleRadioClients(nm) > 0
-                ? NoDurationSkipSeconds
-                : UnknownDurationFallbackSeconds;
-            if (elapsed < limit)
+            // No verified length yet. The 45s listener budget starts when someone
+            // actually connects — not from the unattended start — so a late join
+            // does not skip the song they just tuned into. With nobody listening,
+            // rotate on a coarse fallback so the station keeps moving.
+            int listeners = CountEligibleRadioClients(nm);
+            if (listeners > 0)
+            {
+                if (noDurationListenerSince < 0f)
+                    noDurationListenerSince = Time.unscaledTime;
+            }
+            else
+            {
+                noDurationListenerSince = -1f;
+            }
+
+            float waited = listeners > 0
+                ? Time.unscaledTime - noDurationListenerSince
+                : (float)elapsed;
+            float limit = listeners > 0 ? NoDurationSkipSeconds : UnknownDurationFallbackSeconds;
+            if (waited < limit)
                 return;
 
             AdvanceToNextTrack(first: false);
@@ -877,7 +894,13 @@ public static class RadioSync
         return Math.Max(1, n);
     }
 
-    private static int MajorityNeed(int voters) => Utils.GetVoteMajority(Math.Max(1, voters));
+    private static int MajorityNeed(int voters)
+    {
+        voters = Math.Max(1, voters);
+        if (voters <= 2)
+            return voters;
+        return (int)Math.Ceiling((voters - 1) * 0.75);
+    }
 
     private static double NowServerTime()
     {

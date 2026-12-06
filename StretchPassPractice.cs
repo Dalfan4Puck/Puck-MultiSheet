@@ -257,8 +257,8 @@ namespace PHLPracticeModPack
             if (nm == null || !nm.IsServer)
                 return false;
 
-            PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-            Player player = pm?.GetPlayerByClientId(clientId);
+            PlayerManager pm = PuckSingletons.Get<PlayerManager>();
+            Player player = PlayerRegistry.GetPlayerByClientId(clientId);
             if (player == null)
             {
                 reply = "Could not resolve player.";
@@ -709,12 +709,12 @@ namespace PHLPracticeModPack
             queuedPassPuck.TryGetValue(rinkIndex, out Puck queued);
             flyingPassPuck.TryGetValue(rinkIndex, out Puck flying);
 
-            PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager pm = PuckSingletons.Get<PuckManager>();
             if (pm == null)
                 return;
 
-            List<Puck> all = null;
-            try { all = pm.GetPucks(false); }
+            IReadOnlyList<Puck> all = null;
+            try { all = PuckRegistry.GetPucks(false); }
             catch { }
 
             if (all == null)
@@ -814,12 +814,12 @@ namespace PHLPracticeModPack
 
             try
             {
-                PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+                PuckManager pm = PuckSingletons.Get<PuckManager>();
                 if (pm == null)
                     return;
 
-                List<Puck> all = null;
-                try { all = pm.GetPucks(false); }
+                IReadOnlyList<Puck> all = null;
+                try { all = PuckRegistry.GetPucks(false); }
                 catch { }
 
                 if (all == null)
@@ -968,12 +968,12 @@ namespace PHLPracticeModPack
             if (newPuck == null || newPuck.gameObject == null)
                 return;
 
-            PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager pm = PuckSingletons.Get<PuckManager>();
             if (pm == null)
                 return;
 
-            List<Puck> all = null;
-            try { all = pm.GetPucks(false); }
+            IReadOnlyList<Puck> all = null;
+            try { all = PuckRegistry.GetPucks(false); }
             catch { }
             if (all == null)
                 return;
@@ -1915,7 +1915,7 @@ namespace PHLPracticeModPack
 
             CustomLevelPlugin.ProtectedPucks.Remove(puck);
 
-            PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager pm = PuckSingletons.Get<PuckManager>();
             if (pm != null)
             {
                 try
@@ -1929,7 +1929,7 @@ namespace PHLPracticeModPack
                 }
                 catch { }
 
-                try { pm.Server_DespawnPuck(puck); }
+                try { PuckApiCompat.DespawnPuck(puck); }
                 catch { }
             }
 
@@ -2046,7 +2046,7 @@ namespace PHLPracticeModPack
         {
             get
             {
-                try { return NetworkBehaviourSingleton<GameManager>.Instance; }
+                try { return PuckSingletons.Get<GameManager>(); }
                 catch { return null; }
             }
         }
@@ -2086,7 +2086,7 @@ namespace PHLPracticeModPack
                 return "puck=null";
 
             try { return "netId=" + puck.NetworkObjectId; }
-            catch { return "puck=" + puck.GetInstanceID(); }
+            catch { return "puck=" + puck.GetEntityId().GetHashCode(); }
         }
 
         private static string FormatLocal(Vector3 local)

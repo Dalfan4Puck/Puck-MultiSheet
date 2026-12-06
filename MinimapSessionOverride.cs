@@ -26,12 +26,12 @@ namespace PHLPracticeModPack
             if (!suppressed || ModRuntimeContext.IsDedicatedGameServer)
                 return;
 
-            UIMinimap minimap = MonoBehaviourSingleton<UIManager>.Instance?.Minimap;
+            UIMinimap minimap = FindMinimap();
             if (minimap == null)
                 return;
 
             if (IsMinimapVisible(minimap))
-                minimap.Hide();
+                SetDisplayed(minimap, false);
         }
 
         internal static void ResetJoinSession()
@@ -74,7 +74,7 @@ namespace PHLPracticeModPack
             if (ModRuntimeContext.IsDedicatedGameServer)
                 return;
 
-            UIMinimap minimap = MonoBehaviourSingleton<UIManager>.Instance?.Minimap;
+            UIMinimap minimap = FindMinimap();
             if (minimap == null)
                 return;
 
@@ -82,14 +82,30 @@ namespace PHLPracticeModPack
             {
                 if (IsMinimapVisible(minimap))
                     restoreVisible = true;
-                minimap.Hide();
+                SetDisplayed(minimap, false);
                 return;
             }
 
             if (forceShowWhenVisible || restoreVisible)
-                minimap.Show();
+                SetDisplayed(minimap, true);
 
             restoreVisible = false;
+        }
+
+        private static UIMinimap FindMinimap()
+        {
+            UIManager ui = PuckSingletons.Get<UIManager>();
+            if (ui == null)
+                return null;
+            return ui.GetComponentInChildren<UIMinimap>(true);
+        }
+
+        private static void SetDisplayed(UIMinimap minimap, bool visible)
+        {
+            VisualElement view = minimap?.View;
+            if (view == null)
+                return;
+            view.style.display = visible ? StyleKeyword.Null : DisplayStyle.None;
         }
 
         private static bool IsMinimapVisible(UIMinimap minimap)
@@ -102,12 +118,13 @@ namespace PHLPracticeModPack
             return resolved.display != DisplayStyle.None && resolved.visibility != Visibility.Hidden;
         }
 
-        [HarmonyPatch(typeof(UIMinimap), nameof(UIMinimap.Show))]
+        [HarmonyPatch(typeof(UIMinimap), "get_ShouldBeVisible")]
         internal static class BlockShowWhileSuppressedPatch
         {
-            private static bool Prefix()
+            private static void Postfix(ref bool __result)
             {
-                return !suppressed;
+                if (suppressed)
+                    __result = false;
             }
         }
     }

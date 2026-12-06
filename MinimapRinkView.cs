@@ -11,8 +11,8 @@ namespace PHLPracticeModPack
     ///
     /// The base game draws the minimap by normalizing each object's world position
     /// against UIMinimap.Bounds (copied from Level.Bounds on level spawn). Multi-rink
-    /// mode expands Level.Bounds to span every rink, so the vanilla map graphic no
-    /// longer matches: dots are squished and objects on offset rinks plot off-map.
+    /// keeps Level.Bounds at the vanilla single-rink size (CTU coexistence) and uses
+    /// CaptureVanillaBounds + this patch so offset rinks still plot in rink-local space.
     ///
     /// Every dot (player, puck, stick) is positioned through one private method,
     /// UIMinimap.ApplyMinimapTranslate(VisualElement, Vector3). This prefix:
@@ -120,7 +120,7 @@ namespace PHLPracticeModPack
             Vector3? pos = null;
             try
             {
-                Player local = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+                Player local = PlayerRegistry.LocalPlayer;
                 if (local != null && local.PlayerBody != null)
                     pos = local.PlayerBody.transform.position;
             }

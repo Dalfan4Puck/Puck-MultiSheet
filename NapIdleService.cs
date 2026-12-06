@@ -35,12 +35,12 @@ namespace PHLPracticeModPack
                 return;
             nextTick = now + TickInterval;
 
-            PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+            PlayerManager pm = PuckSingletons.Get<PlayerManager>();
             if (pm == null)
                 return;
 
             HashSet<ulong> seen = new HashSet<ulong>();
-            foreach (Player player in pm.GetPlayers())
+            foreach (Player player in PlayerRegistry.GetPlayers())
             {
                 if (player == null)
                     continue;
@@ -134,7 +134,7 @@ namespace PHLPracticeModPack
 
             try
             {
-                if (player.IsReplay.Value)
+                if (player.IsReplay)
                     return true;
             }
             catch { }

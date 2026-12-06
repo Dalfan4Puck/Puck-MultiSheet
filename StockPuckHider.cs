@@ -30,6 +30,7 @@ namespace PHLPracticeModPack
         private int lastFocusRink = int.MinValue;
         private bool lastHideStock;
         private bool lastJustMyRink;
+        private EventListener puckEvents;
 
         internal static void NotifyLocalSpawnRequest(Vector3 playerPos, Vector3 forward)
         {
@@ -44,14 +45,15 @@ namespace PHLPracticeModPack
 
         private void OnEnable()
         {
-            EventManager.AddEventListener("Event_Everyone_OnPuckSpawned", OnPuckSpawned);
-            EventManager.AddEventListener("Event_Everyone_OnPuckDespawned", OnPuckDespawned);
+            puckEvents = new EventListener();
+            puckEvents.Subscribe<PuckSpawned>(OnPuckSpawned);
+            puckEvents.Subscribe<PuckDespawned>(OnPuckDespawned);
         }
 
         private void OnDisable()
         {
-            EventManager.RemoveEventListener("Event_Everyone_OnPuckSpawned", OnPuckSpawned);
-            EventManager.RemoveEventListener("Event_Everyone_OnPuckDespawned", OnPuckDespawned);
+            puckEvents?.Dispose();
+            puckEvents = null;
             RestoreAll();
             if (instance == this) instance = null;
         }
@@ -129,10 +131,11 @@ namespace PHLPracticeModPack
             claimDeadline = Time.unscaledTime + ClaimWindowSeconds;
         }
 
-        private void OnPuckSpawned(Dictionary<string, object> message)
+        private void OnPuckSpawned(PuckSpawned message)
         {
             if (!MultiSheetClientSettings.HideStockPucks || !awaitingClaim) return;
-            if (message == null || !message.TryGetValue("puck", out object raw) || !(raw is Puck puck) || !puck)
+            Puck puck = message.Puck;
+            if (!puck)
                 return;
 
             Vector3 p = puck.transform.position;
@@ -145,9 +148,10 @@ namespace PHLPracticeModPack
                              puck.NetworkObjectId);
         }
 
-        private void OnPuckDespawned(Dictionary<string, object> message)
+        private void OnPuckDespawned(PuckDespawned message)
         {
-            if (message == null || !message.TryGetValue("puck", out object raw) || !(raw is Puck puck))
+            Puck puck = message.Puck;
+            if (puck == null)
                 return;
             if (allowedPuck == puck)
                 allowedPuck = null;
@@ -160,10 +164,10 @@ namespace PHLPracticeModPack
         /// </param>
         private void ApplyVisibility(bool hideStock, bool justMyRink, int focusRink)
         {
-            PuckManager manager = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager manager = PuckSingletons.Get<PuckManager>();
             if (manager == null) return;
 
-            List<Puck> pucks = manager.GetPucks(false);
+            IReadOnlyList<Puck> pucks = PuckRegistry.GetPucks(false);
             if (pucks == null) return;
 
             MultiRinkConfig cfg = MultiRinkConfig.Current;
@@ -201,7 +205,7 @@ namespace PHLPracticeModPack
 
         private void SetShown(Puck puck, bool show)
         {
-            int id = puck.GetInstanceID();
+            int id = puck.GetEntityId().GetHashCode();
             if (!rendererCache.TryGetValue(id, out Renderer[] renderers) || renderers == null)
             {
                 renderers = puck.GetComponentsInChildren<Renderer>(true);
@@ -246,7 +250,7 @@ namespace PHLPracticeModPack
         private void Forget(Puck puck)
         {
             if (puck == null) return;
-            int id = puck.GetInstanceID();
+            int id = puck.GetEntityId().GetHashCode();
             hiddenRendererState.Remove(id);
             rendererCache.Remove(id);
         }
@@ -255,15 +259,15 @@ namespace PHLPracticeModPack
         {
             if (hiddenRendererState.Count == 0) return;
 
-            PuckManager manager = MonoBehaviourSingleton<PuckManager>.Instance;
-            List<Puck> pucks = manager != null ? manager.GetPucks(true) : null;
+            PuckManager manager = PuckSingletons.Get<PuckManager>();
+            IReadOnlyList<Puck> pucks = manager != null ? PuckRegistry.GetPucks(true) : null;
             if (pucks != null)
             {
                 for (int i = 0; i < pucks.Count; i++)
                 {
                     Puck puck = pucks[i];
                     if (!puck) continue;
-                    if (!hiddenRendererState.TryGetValue(puck.GetInstanceID(), out bool[] saved))
+                    if (!hiddenRendererState.TryGetValue(puck.GetEntityId().GetHashCode(), out bool[] saved))
                         continue;
 
                     Renderer[] renderers = puck.GetComponentsInChildren<Renderer>(true);

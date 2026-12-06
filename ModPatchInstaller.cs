@@ -1,6 +1,7 @@
 using System;
 using System.Reflection;
 using HarmonyLib;
+using Unity.Netcode;
 using UnityEngine;
 
 namespace PHLPracticeModPack
@@ -13,6 +14,7 @@ namespace PHLPracticeModPack
         private static int installedCount;
         private static Harmony installedHarmony;
         private static bool ctuCompatInstalled;
+        private static float nextCtuProbeUnscaled;
 
         internal static int InstalledCount => installedCount;
 
@@ -23,6 +25,7 @@ namespace PHLPracticeModPack
             installedHarmony = harmony;
             installedCount = 0;
             ctuCompatInstalled = false;
+            nextCtuProbeUnscaled = 0f;
             ModRuntimeContext.Initialize();
 
             PatchTypes(harmony, SharedPatchTypes);
@@ -58,25 +61,52 @@ namespace PHLPracticeModPack
 
         /// <summary>
         /// CTU loads after MultiSheet on dedicated servers — retry until its assembly is present.
+        /// Goal-frame meshes are authored in rink-1 world space; without these patches every
+        /// offset clone draws its net/frame on rink 1.
         /// </summary>
         internal static bool TryInstallDeferredCtuCompat(Harmony harmony)
         {
             if (ctuCompatInstalled) return true;
             harmony = harmony ?? installedHarmony;
             if (harmony == null) return false;
+
             if (AccessTools.TypeByName("CompetitivePuckTweaks.src.ArenaUniformScaleRuntimeSync") == null)
                 return false;
 
-            InstallCtuMultiRinkCompat(harmony);
-            PatchNestedTypes(harmony, typeof(RSpawnPuckDebounce), "CtuRSpawnDebouncePatch");
+            if (ModRuntimeContext.IsDedicatedGameServer)
+                InstallCtuMultiRinkCompatDedicated(harmony);
+            else
+                InstallCtuMultiRinkCompat(harmony);
+
             ctuCompatInstalled = true;
-            PracticeLog.Info("[PHLPractice] CTU multi-rink compat patches installed (deferred).");
+            // Unconditional — PracticeLog.Info is Verbose-gated and this must be visible on VPS boots.
+            Debug.Log("[PHLPractice] CTU multi-rink compat patches installed (deferred"
+                      + (ModRuntimeContext.IsDedicatedGameServer ? ", dedicated skip-clone-apply" : "")
+                      + ").");
             return true;
         }
 
         internal static void TickDeferredInstalls()
         {
             if (ctuCompatInstalled) return;
+
+            // AccessTools.TypeByName walks every loaded assembly — throttle on client
+            // (locker) and dedicated (CTU folder may load after MultiSheet).
+            float now = Time.unscaledTime;
+            if (now < nextCtuProbeUnscaled)
+                return;
+            nextCtuProbeUnscaled = now + 1f;
+
+            if (ModRuntimeContext.IsDedicatedGameServer)
+            {
+                TryInstallDeferredCtuCompat(installedHarmony);
+                return;
+            }
+
+            NetworkManager nm = NetworkManager.Singleton;
+            if (nm == null || (!nm.IsClient && !nm.IsServer))
+                return;
+
             TryInstallDeferredCtuCompat(installedHarmony);
         }
 
@@ -94,6 +124,25 @@ namespace PHLPracticeModPack
                 "BuildScaledLocalMeshPatch",
                 "CtuVisualProxyLateUpdateSkipPatch",
                 "VisualProxyApplyPatch",
+                "GoalApplyFromConfigPatch",
+                "GetOpeningTowardCenterWorldPatch",
+                "GoalFrameBundledMeshPatch");
+        }
+
+        /// <summary>
+        /// Dedicated needs the clone-goal skip / per-rink opening so puck-vs-post
+        /// colliders stay on each sheet. Do not install ApplyAllGoals (boot wedge).
+        /// </summary>
+        private static void InstallCtuMultiRinkCompatDedicated(Harmony harmony)
+        {
+            PatchNestedTypes(
+                harmony,
+                typeof(CtuArenaMultiRinkCompat),
+                "ResolveCenterIcePatch",
+                "GetCenterIcePatch",
+                "ScalePointFromCenterPatch",
+                "ApplyScaledWorldTransformPatch",
+                "ScaleGeometryRootsPatch",
                 "GoalApplyFromConfigPatch",
                 "GetOpeningTowardCenterWorldPatch",
                 "GoalFrameBundledMeshPatch");
@@ -117,7 +166,11 @@ namespace PHLPracticeModPack
             typeof(PracticeWarmupTimerPatch),
             typeof(PracticePositionSelectTogglePatch),
             typeof(PracticeBlockPositionRolePatch),
+            typeof(PracticeGoalieSpawn.GoalieNpcAffirmPatch),
+            typeof(PracticeGoalieSpawn.GoalieNpcRoleLockPatch),
+            typeof(PracticeGoalieSpawn.GoalieMoveFromRestPatch),
             typeof(RinkStripVoteCastVotePatch),
+            typeof(RinkStripVoteRestrictVotersPatch),
             typeof(NapSleepSync_ToggleNapPatch),
             typeof(NapSleepSync_StandUpPatch),
             typeof(NapSleepSync_ClearClientPatch),
@@ -128,8 +181,11 @@ namespace PHLPracticeModPack
         private static readonly Type[] ClientPatchTypes =
         {
             typeof(GoalieTrackPuckPatch),
+            typeof(PracticeGoalieSpawn.GoalieNpcDressPatch),
+            typeof(PracticeGoalieSpawn.GoalieNpcCosmeticLockPatch),
             typeof(PracticeSelectScreenShowPatch),
             typeof(PracticeTeamSelectHidePatch),
+            typeof(PracticeTeamSelectHiddenPatch),
             typeof(PracticeManualTeamSelectPatch),
             typeof(PracticePauseSelectTeamPatch),
             typeof(PracticePauseSelectPositionPatch),
@@ -137,14 +193,11 @@ namespace PHLPracticeModPack
             typeof(PracticePhaseLabelPatch),
             typeof(LocalBodyShadowHidePatch),
             typeof(LocalBodyShadowShowPatch),
-            typeof(PracticeScoreboardBlockFakeAddPlayerPatch),
-            typeof(PracticeScoreboardBlockFakeStylePlayerPatch),
             typeof(PracticeScoreboardHidePositionPatch),
-            typeof(PracticeScoreboardBlockFakeUpdatePlayerPingPatch),
-            typeof(PracticeScoreboardPurgeFakePlayersOnShowPatch),
             typeof(RinkScoreboardTabInitializePatch),
             typeof(RinkScoreboardTabShowPatch),
             typeof(RinkScoreboardTabHidePatch),
+            typeof(RinkScoreboardTabHiddenPatch),
             typeof(PracticeScoreboardTabTogglePatch),
             typeof(PracticeScoreboardTabCancelPatch),
             typeof(RinkMotdPausePatch),

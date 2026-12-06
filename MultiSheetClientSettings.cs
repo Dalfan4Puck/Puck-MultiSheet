@@ -68,9 +68,6 @@ namespace PHLPracticeModPack
         /// <summary>Skip minimap rink-local translate patch (FPS A/B).</summary>
         public bool skipMinimap = false;
 
-        /// <summary>Key bound to spawn test puck (default R).</summary>
-        public string spawnPuckKey = "R";
-
         /// <summary>Key bound to toggle skater/goalie (default P).</summary>
         public string toggleRoleKey = "P";
 
@@ -147,19 +144,6 @@ namespace PHLPracticeModPack
         internal static bool SkipScoreboardUi => Load().skipScoreboardUi;
         internal static bool SkipMotdUi => Load().skipMotdUi;
         internal static bool SkipMinimap => Load().skipMinimap;
-
-        internal static string SpawnPuckKey
-        {
-            get
-            {
-                string key = Load().spawnPuckKey;
-                return string.IsNullOrWhiteSpace(key) ? "R" : key.Trim();
-            }
-            set
-            {
-                Load().spawnPuckKey = string.IsNullOrWhiteSpace(value) ? "R" : value.Trim();
-            }
-        }
 
         internal static string ToggleRoleKey
         {

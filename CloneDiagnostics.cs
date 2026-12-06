@@ -245,7 +245,7 @@ namespace PHLPracticeModPack
         {
             try
             {
-                PlayerBody local = NetworkBehaviourSingleton<PlayerBody>.Instance;
+                PlayerBody local = PuckSingletons.Get<PlayerBody>();
                 if (local == null)
                     local = UnityEngine.Object.FindFirstObjectByType<PlayerBody>();
                 if (local == null) return;

@@ -354,7 +354,7 @@ namespace PHLPracticeModPack
             try
             {
                 PlayerManager manager = TryGetPlayerManager();
-                Player local = manager != null ? manager.GetLocalPlayer() : null;
+                Player local = manager != null ? PlayerRegistry.LocalPlayer : null;
                 PlayerBody body = local != null ? local.PlayerBody : null;
                 return body != null ? body.MeshRendererHider : null;
             }
@@ -369,7 +369,7 @@ namespace PHLPracticeModPack
                 sb.Append(" cams=").Append(cameras.Count);
 
                 PuckManager puckManager = TryGetPuckManager();
-                List<Puck> pucks = puckManager != null ? puckManager.GetPucks() : null;
+                IReadOnlyList<Puck> pucks = puckManager != null ? PuckRegistry.GetPucks() : null;
                 sb.Append(" pucks=").Append(pucks != null ? pucks.Count : -1);
 
                 PracticeLog.Info(sb.ToString());
@@ -379,13 +379,13 @@ namespace PHLPracticeModPack
 
         private static PuckManager TryGetPuckManager()
         {
-            try { return MonoBehaviourSingleton<PuckManager>.Instance; }
+            try { return PuckSingletons.Get<PuckManager>(); }
             catch { return null; }
         }
 
         private static PlayerManager TryGetPlayerManager()
         {
-            try { return MonoBehaviourSingleton<PlayerManager>.Instance; }
+            try { return PuckSingletons.Get<PlayerManager>(); }
             catch { return null; }
         }
 

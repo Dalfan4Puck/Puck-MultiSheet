@@ -13,6 +13,7 @@ namespace PHLPracticeModPack
         StretchPassing = 5,
         PointPassing = 6,
         LowCyclePassing = 7,
+        ComputerGoalies = 8,
     }
 
     internal static class RinkStripModeUtil
@@ -34,6 +35,7 @@ namespace PHLPracticeModPack
             RinkStripMode.StretchPassing,
             RinkStripMode.PointPassing,
             RinkStripMode.LowCyclePassing,
+            RinkStripMode.ComputerGoalies,
         };
 
         internal static bool IsPracticeMode(RinkStripMode mode)
@@ -122,6 +124,7 @@ namespace PHLPracticeModPack
                 case RinkStripMode.StretchPassing: return "Stretch Passing";
                 case RinkStripMode.PointPassing: return "Point Passing";
                 case RinkStripMode.LowCyclePassing: return "Low Cycle Passing";
+                case RinkStripMode.ComputerGoalies: return "Computer Goalies";
                 default: return "Empty";
             }
         }
@@ -143,6 +146,7 @@ namespace PHLPracticeModPack
                 case RinkStripMode.StretchPassing: return "Remove Stretch Passing";
                 case RinkStripMode.PointPassing: return "Remove Point Passing";
                 case RinkStripMode.LowCyclePassing: return "Remove Low Cycle Passing";
+                case RinkStripMode.ComputerGoalies: return "Remove Computer Goalies";
                 default: return "Remove";
             }
         }
@@ -177,6 +181,7 @@ namespace PHLPracticeModPack
                 case RinkStripMode.StretchPassing: return "STRETCH";
                 case RinkStripMode.PointPassing: return "POINT";
                 case RinkStripMode.LowCyclePassing: return "LOW";
+                case RinkStripMode.ComputerGoalies: return "CPU";
                 default: return "";
             }
         }
@@ -192,6 +197,7 @@ namespace PHLPracticeModPack
                 case (byte)RinkStripMode.StretchPassing: return RinkStripMode.StretchPassing;
                 case (byte)RinkStripMode.PointPassing: return RinkStripMode.PointPassing;
                 case (byte)RinkStripMode.LowCyclePassing: return RinkStripMode.LowCyclePassing;
+                case (byte)RinkStripMode.ComputerGoalies: return RinkStripMode.ComputerGoalies;
                 default: return RinkStripMode.Empty;
             }
         }
@@ -208,6 +214,7 @@ namespace PHLPracticeModPack
                 case RinkStripMode.StretchPassing: suffix = "stretch"; break;
                 case RinkStripMode.PointPassing: suffix = "pointpass"; break;
                 case RinkStripMode.LowCyclePassing: suffix = "lowcycle"; break;
+                case RinkStripMode.ComputerGoalies: suffix = "computergoalies"; break;
                 default: suffix = "empty"; break;
             }
             return rinkIndex + ":" + suffix;
@@ -238,6 +245,8 @@ namespace PHLPracticeModPack
                 mode = RinkStripMode.PointPassing;
             else if (string.Equals(modePart, "lowcycle", System.StringComparison.OrdinalIgnoreCase))
                 mode = RinkStripMode.LowCyclePassing;
+            else if (string.Equals(modePart, "computergoalies", System.StringComparison.OrdinalIgnoreCase))
+                mode = RinkStripMode.ComputerGoalies;
             else if (string.Equals(modePart, "empty", System.StringComparison.OrdinalIgnoreCase))
                 mode = RinkStripMode.Empty;
             else

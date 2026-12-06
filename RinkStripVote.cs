@@ -19,13 +19,14 @@ namespace PHLPracticeModPack
         internal const string VoteName = "rink-strip";
         private const string Channel = "multisheet-stripvote-v1";
         private const string ProgressChannel = "multisheet-stripvote-progress-v1";
-        private const float VoteTimeoutSeconds = 60f;
+        private const float VoteTimeoutSeconds = 30f;
         private const float VoteStartCooldownSeconds = 5f;
         private const int MaxKeyBytes = 64;
 
         private static NetworkManager registeredManager;
         private static CustomMessagingManager registeredMessaging;
         private static bool listeningVotes;
+        private static EventListener voteEvents;
         private static float voteOpenedAt = -1f;
         private static float lastVoteStartedAt = -999f;
         private static bool suppressExpireAnnounce;
@@ -67,7 +68,7 @@ namespace PHLPracticeModPack
                 NetworkManager nm = NetworkManager.Singleton;
                 if (nm != null && nm.IsServer)
                 {
-                    VoteManager votes = MonoBehaviourSingleton<VoteManager>.Instance;
+                    VoteManager votes = PuckSingletons.Get<VoteManager>();
                     if (votes != null) CancelOpenVote(votes, announce: false);
                 }
             }
@@ -76,9 +77,8 @@ namespace PHLPracticeModPack
             DetachNetwork();
             if (listeningVotes)
             {
-                try { EventManager.RemoveEventListener("Event_Server_OnVoteRemoved", OnVoteRemoved); } catch { }
-                try { EventManager.RemoveEventListener("Event_Server_OnVoteAdded", OnVoteAdded); } catch { }
-                try { EventManager.RemoveEventListener("Event_Server_OnVoteProgressed", OnVoteProgressed); } catch { }
+                try { voteEvents?.Dispose(); } catch { }
+                voteEvents = null;
                 listeningVotes = false;
             }
 
@@ -92,6 +92,7 @@ namespace PHLPracticeModPack
             serverModes.Clear();
             RinkPracticeDrills.StopAll();
             PuckChasersMode.StopAll();
+            ComputerGoaliesMode.StopAll();
         }
 
         internal static RinkStripMode GetServerMode(int rinkIndex)
@@ -144,7 +145,7 @@ namespace PHLPracticeModPack
 
             try
             {
-                VoteManager votes = MonoBehaviourSingleton<VoteManager>.Instance;
+                VoteManager votes = PuckSingletons.Get<VoteManager>();
                 if (votes != null)
                     CancelOpenVote(votes, announce: false);
             }
@@ -187,10 +188,9 @@ namespace PHLPracticeModPack
             }
         }
 
-        internal static bool TryAllowStripVoteCast(string steamId, Vote vote)
+        internal static bool TryAllowStripVoteCast(string steamId, string voteData)
         {
-            if (vote == null || vote.Name != VoteName) return true;
-            if (!RinkStripModeUtil.TryParseVoteKey(vote.Data as string, out int rinkIndex, out _))
+            if (!RinkStripModeUtil.TryParseVoteKey(voteData, out int rinkIndex, out _))
                 return true;
 
             MultiRinkConfig cfg = MultiRinkConfig.Current;
@@ -242,15 +242,14 @@ namespace PHLPracticeModPack
                 return;
             }
 
-            VoteManager votes = MonoBehaviourSingleton<VoteManager>.Instance;
-            PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-            if (votes == null || pm == null)
+            VoteManager votes = PuckSingletons.Get<VoteManager>();
+            if (votes == null)
             {
                 QueuePrivate(player.OwnerClientId, "Voting is unavailable right now.");
                 return;
             }
 
-            string steamId = player.SteamId.Value.ToString();
+            string steamId = player.SteamId;
             if (string.IsNullOrEmpty(steamId))
             {
                 QueuePrivate(player.OwnerClientId, "Missing Steam ID; cannot vote.");
@@ -262,8 +261,7 @@ namespace PHLPracticeModPack
             // Admins bypass votes and rink occupancy gates.
             if (RinkMotdService.IsAdminPlayer(player))
             {
-                Vote open = votes.Server_GetVoteByName(VoteName);
-                if (open != null) CancelOpenVote(votes, announce: false);
+                if (TryFindOpenStripVote(out _)) CancelOpenVote(votes, announce: false);
                 ApplyStripMode(rinkIndex, mode, announce: true);
                 RinkMotdService.BroadcastStatus();
                 return;
@@ -289,15 +287,13 @@ namespace PHLPracticeModPack
                 return;
             }
 
-            Vote existing = votes.Server_GetVoteByName(VoteName);
-            if (existing != null)
+            if (TryFindOpenStripVote(out VoteState existing))
             {
-                string existingKey = existing.Data as string;
+                string existingKey = existing.Data.ToString();
                 if (string.Equals(existingKey, voteKey, StringComparison.OrdinalIgnoreCase))
                 {
-                    int before = existing.InFavourVotes;
-                    existing.CastVote(steamId, inFavour: true);
-                    if (existing.InFavourVotes == before)
+                    VoteCastResult cast = votes.Server_CastVote(existing.Id, player, true);
+                    if (cast == VoteCastResult.AlreadyVoted)
                     {
                         QueuePrivate(
                             player.OwnerClientId,
@@ -305,8 +301,8 @@ namespace PHLPracticeModPack
                             " on Rink " + (rinkIndex + 1) + ". " + FormatSecondsLeft() +
                             " left (or pick another option to replace).");
                     }
-                    if (!existing.Passed && votes.Server_GetVoteByName(VoteName) == existing)
-                        PublishProgressFromVote(existing);
+                    if (TryFindOpenStripVote(out VoteState stillOpen))
+                        PublishProgressFromState(stillOpen);
                     return;
                 }
 
@@ -320,7 +316,7 @@ namespace PHLPracticeModPack
                 return;
             }
 
-            StartNewVote(votes, pm, player, steamId, rinkIndex, mode, voteKey);
+            StartNewVote(votes, player, rinkIndex, mode, voteKey);
         }
 
         private static void TryApplyServerDefaults()
@@ -416,6 +412,7 @@ namespace PHLPracticeModPack
 
             RinkPracticeDrills.ApplyMode(rinkIndex, mode);
             PuckChasersMode.Apply(rinkIndex, mode);
+            ComputerGoaliesMode.Apply(rinkIndex, mode);
 
             if (announce)
             {
@@ -454,20 +451,13 @@ namespace PHLPracticeModPack
 
         private static void StartNewVote(
             VoteManager votes,
-            PlayerManager pm,
             Player player,
-            string steamId,
             int rinkIndex,
             RinkStripMode mode,
             string voteKey)
         {
-            PlayerTeam[] teams = { PlayerTeam.Blue, PlayerTeam.Red };
             int eligible = RinkMotdService.CountHumanPlayersOnRink(MultiRinkConfig.Current, rinkIndex);
-            // Caller handles eligible == 0 (instant, anyone) and rink gate before we get here.
-            if (eligible < 1) eligible = 1;
-
-            int required = Utils.GetVoteMajority(eligible);
-            if (required <= 1)
+            if (eligible <= 1)
             {
                 ApplyStripMode(rinkIndex, mode, announce: true);
                 RinkMotdService.BroadcastStatus();
@@ -475,23 +465,31 @@ namespace PHLPracticeModPack
             }
 
             string title = "Rink " + (rinkIndex + 1) + ": " + RinkStripModeUtil.DisplayName(mode);
-            votes.Server_AddVote(
-                VoteName,
-                title,
-                "Rinks tab or /v · 60s",
-                teams,
-                VoteTimeoutSeconds,
-                steamId,
-                required,
-                voteKey);
+            PlayerTeam[] teams = { PlayerTeam.Blue, PlayerTeam.Red };
+            VoteCastResult started = votes.Server_StartVote(
+                player,
+                new VoteProposal(
+                    VoteName,
+                    title,
+                    "Rinks tab or /v · 30s",
+                    "Switch this rink's tools?",
+                    teams,
+                    () => { },
+                    voteKey));
+            if (started == VoteCastResult.NotEligible)
+            {
+                QueuePrivate(player.OwnerClientId, "Join Blue or Red before starting a tools vote.");
+                return;
+            }
+
             voteOpenedAt = Time.realtimeSinceStartup;
             lastVoteStartedAt = voteOpenedAt;
+            if (!TryFindOpenStripVote(out VoteState created))
+                return;
 
-            Vote created = votes.Server_GetVoteByName(VoteName);
-            if (created != null) PublishProgressFromVote(created);
-
-            if (required <= 1) return;
-            int yes = created != null ? created.InFavourVotes : 1;
+            PublishProgressFromState(created);
+            int yes = VoteRegistry.CountBallots(created.Id, VoteBallot.InFavour);
+            int required = VoteRegistry.GetRequiredVotes(created.Id);
             BroadcastChat(
                 FormatVoterLabel(player) + " voted for " + RinkStripModeUtil.DisplayName(mode) +
                 " on Rink " + (rinkIndex + 1) + ". Open Rinks tab or type /v (" + yes + "/" + required + ").",
@@ -503,14 +501,14 @@ namespace PHLPracticeModPack
             string name = "Someone";
             try
             {
-                string n = player.Username.Value.ToString();
+                string n = player.Username;
                 if (!string.IsNullOrWhiteSpace(n)) name = n.Trim();
             }
             catch { }
 
             try
             {
-                int number = player.Number.Value;
+                int number = player.Number;
                 if (number > 0) return "#" + number + " " + name;
             }
             catch { }
@@ -519,7 +517,7 @@ namespace PHLPracticeModPack
 
         private static string FormatSecondsLeft()
         {
-            if (voteOpenedAt < 0f) return "under 60s";
+            if (voteOpenedAt < 0f) return "under 30s";
             float left = VoteTimeoutSeconds - (Time.realtimeSinceStartup - voteOpenedAt);
             if (left < 1f) left = 1f;
             return Mathf.CeilToInt(left) + "s";
@@ -528,15 +526,14 @@ namespace PHLPracticeModPack
         private static void CancelOpenVote(VoteManager votes, bool announce)
         {
             if (votes == null) return;
-            Vote existing = votes.Server_GetVoteByName(VoteName);
-            if (existing == null)
+            if (!TryFindOpenStripVote(out _))
             {
                 voteOpenedAt = -1f;
                 return;
             }
 
             suppressExpireAnnounce = !announce;
-            try { votes.Server_RemoveVote(existing); }
+            try { votes.Server_CancelVotes(VoteName); }
             finally
             {
                 suppressExpireAnnounce = false;
@@ -551,11 +548,10 @@ namespace PHLPracticeModPack
                 NetworkManager nm = NetworkManager.Singleton;
                 if (nm == null || !nm.IsServer) return;
 
-                VoteManager votes = MonoBehaviourSingleton<VoteManager>.Instance;
+                VoteManager votes = PuckSingletons.Get<VoteManager>();
                 if (votes == null) return;
 
-                Vote existing = votes.Server_GetVoteByName(VoteName);
-                if (existing == null)
+                if (!TryFindOpenStripVote(out _))
                 {
                     voteOpenedAt = -1f;
                     return;
@@ -583,7 +579,7 @@ namespace PHLPracticeModPack
             int count = 0;
             try
             {
-                foreach (Player p in pm.GetPlayers())
+                foreach (Player p in PlayerRegistry.GetPlayers())
                 {
                     if (p == null) continue;
                     if (FakePlayerDetector.IsAnyFakePlayer(p)) continue;
@@ -592,7 +588,7 @@ namespace PHLPracticeModPack
                         if (FakePlayerDetector.IsAnyFakeClientId(p.OwnerClientId)) continue;
                     }
                     catch { }
-                    try { if (p.IsReplay != null && p.IsReplay.Value) continue; } catch { }
+                    try { if (p.IsReplay) continue; } catch { }
                     count++;
                 }
             }
@@ -605,15 +601,15 @@ namespace PHLPracticeModPack
             if (string.IsNullOrEmpty(steamId)) return null;
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
                 if (pm == null) return null;
-                foreach (Player player in pm.GetPlayers())
+                foreach (Player player in PlayerRegistry.GetPlayers())
                 {
                     if (player == null) continue;
                     if (FakePlayerDetector.IsAnyFakePlayer(player)) continue;
                     try
                     {
-                        if (player.SteamId.Value.ToString() == steamId)
+                        if (player.SteamId == steamId)
                             return player;
                     }
                     catch { }
@@ -628,9 +624,10 @@ namespace PHLPracticeModPack
             if (listeningVotes) return;
             try
             {
-                EventManager.AddEventListener("Event_Server_OnVoteRemoved", OnVoteRemoved);
-                EventManager.AddEventListener("Event_Server_OnVoteAdded", OnVoteAdded);
-                EventManager.AddEventListener("Event_Server_OnVoteProgressed", OnVoteProgressed);
+                voteEvents = new EventListener();
+                voteEvents.Subscribe<VoteStarted>(OnVoteStarted);
+                voteEvents.Subscribe<VoteBallotAdded>(OnVoteBallotAdded);
+                voteEvents.Subscribe<VoteEnded>(OnVoteEnded);
                 listeningVotes = true;
             }
             catch (Exception ex)
@@ -639,14 +636,28 @@ namespace PHLPracticeModPack
             }
         }
 
-        private static void OnVoteAdded(Dictionary<string, object> message)
+        private static bool TryFindOpenStripVote(out VoteState state)
+        {
+            state = default;
+            IReadOnlyList<VoteState> open = VoteRegistry.Votes;
+            if (open == null) return false;
+            for (int i = 0; i < open.Count; i++)
+            {
+                VoteState candidate = open[i];
+                if (candidate.Name.ToString() != VoteName) continue;
+                if (candidate.Outcome != VoteOutcome.None) continue;
+                state = candidate;
+                return true;
+            }
+            return false;
+        }
+
+        private static void OnVoteStarted(VoteStarted message)
         {
             try
             {
-                if (message == null || !message.TryGetValue("vote", out object raw) || !(raw is Vote vote))
-                    return;
-                if (vote.Name != VoteName) return;
-                PublishProgressFromVote(vote);
+                if (message.Vote.Name.ToString() != VoteName) return;
+                PublishProgressFromState(message.Vote);
             }
             catch (Exception ex)
             {
@@ -654,14 +665,12 @@ namespace PHLPracticeModPack
             }
         }
 
-        private static void OnVoteProgressed(Dictionary<string, object> message)
+        private static void OnVoteBallotAdded(VoteBallotAdded message)
         {
             try
             {
-                if (message == null || !message.TryGetValue("vote", out object raw) || !(raw is Vote vote))
-                    return;
-                if (vote.Name != VoteName) return;
-                PublishProgressFromVote(vote);
+                if (message.Vote.Name.ToString() != VoteName) return;
+                PublishProgressFromState(message.Vote);
             }
             catch (Exception ex)
             {
@@ -669,10 +678,9 @@ namespace PHLPracticeModPack
             }
         }
 
-        private static void PublishProgressFromVote(Vote vote)
+        private static void PublishProgressFromState(VoteState vote)
         {
-            if (vote == null) return;
-            if (!RinkStripModeUtil.TryParseVoteKey(vote.Data as string, out int rinkIndex, out RinkStripMode mode))
+            if (!RinkStripModeUtil.TryParseVoteKey(vote.Data.ToString(), out int rinkIndex, out RinkStripMode mode))
                 return;
 
             RinkStripVoteProgress progress = new RinkStripVoteProgress
@@ -680,8 +688,8 @@ namespace PHLPracticeModPack
                 Active = true,
                 RinkIndex = rinkIndex,
                 Mode = mode,
-                InFavour = vote.InFavourVotes,
-                Required = vote.RequiredVotes
+                InFavour = VoteRegistry.CountBallots(vote.Id, VoteBallot.InFavour),
+                Required = VoteRegistry.GetRequiredVotes(vote.Id)
             };
             ApplyAndBroadcastProgress(progress);
         }
@@ -737,25 +745,27 @@ namespace PHLPracticeModPack
             }
         }
 
-        private static void OnVoteRemoved(Dictionary<string, object> message)
+        private static void OnVoteEnded(VoteEnded message)
         {
             try
             {
-                if (message == null || !message.TryGetValue("vote", out object raw) || !(raw is Vote vote))
-                    return;
-                if (vote.Name != VoteName) return;
+                VoteState vote = message.Vote;
+                if (vote.Name.ToString() != VoteName) return;
 
                 voteOpenedAt = -1f;
                 ClearProgress();
 
-                if (!vote.Passed)
+                NetworkManager nm = NetworkManager.Singleton;
+                if (nm == null || !nm.IsServer) return;
+
+                if (vote.Outcome != VoteOutcome.Passed)
                 {
                     if (!suppressExpireAnnounce)
                         BroadcastChat("Tools strip vote ended (timed out or failed).", "#95a5a6");
                     return;
                 }
 
-                if (!RinkStripModeUtil.TryParseVoteKey(vote.Data as string, out int rinkIndex, out RinkStripMode mode))
+                if (!RinkStripModeUtil.TryParseVoteKey(vote.Data.ToString(), out int rinkIndex, out RinkStripMode mode))
                     return;
 
                 ApplyStripMode(rinkIndex, mode, announce: true);
@@ -775,7 +785,7 @@ namespace PHLPracticeModPack
             {
                 try
                 {
-                    ChatManager chat = NetworkBehaviourSingleton<ChatManager>.Instance
+                    ChatManager chat = PuckSingletons.Get<ChatManager>()
                         ?? UnityEngine.Object.FindFirstObjectByType<ChatManager>();
                     chat?.Server_SendChatMessage(payload, null, new[] { id });
                 }
@@ -792,7 +802,7 @@ namespace PHLPracticeModPack
             {
                 try
                 {
-                    ChatManager chat = NetworkBehaviourSingleton<ChatManager>.Instance
+                    ChatManager chat = PuckSingletons.Get<ChatManager>()
                         ?? UnityEngine.Object.FindFirstObjectByType<ChatManager>();
                     chat?.Server_BroadcastChatMessage(message, color);
                 }
@@ -849,8 +859,8 @@ namespace PHLPracticeModPack
                 if (!RinkStripModeUtil.TryParseVoteKey(key, out int rinkIndex, out RinkStripMode mode))
                     return;
 
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                Player player = pm != null ? pm.GetPlayerByClientId(senderClientId) : null;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
+                Player player = pm != null ? PlayerRegistry.GetPlayerByClientId(senderClientId) : null;
                 if (player == null) return;
                 ServerHandleVoteRequest(player, rinkIndex, mode);
             }

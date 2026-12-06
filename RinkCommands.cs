@@ -134,7 +134,7 @@ namespace PHLPracticeModPack
             {
                 try
                 {
-                    ChatManager chat = NetworkBehaviourSingleton<ChatManager>.Instance
+                    ChatManager chat = PuckSingletons.Get<ChatManager>()
                         ?? UnityEngine.Object.FindFirstObjectByType<ChatManager>();
                     chat?.Server_SendChatMessage(payload, null, new[] { id });
                 }
@@ -152,7 +152,7 @@ namespace PHLPracticeModPack
             {
                 try
                 {
-                    ChatManager chat = NetworkBehaviourSingleton<ChatManager>.Instance
+                    ChatManager chat = PuckSingletons.Get<ChatManager>()
                         ?? UnityEngine.Object.FindFirstObjectByType<ChatManager>();
                     chat?.Server_BroadcastChatMessage(payload);
                 }

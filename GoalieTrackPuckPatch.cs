@@ -8,7 +8,7 @@ namespace PHLPracticeModPack
     /// Pass-practice rinks: skaters and goalies follow the active / queued feed puck.
     /// Goalie-practice rinks: goalies follow the threatening practice shot.
     /// </summary>
-    [HarmonyPatch(typeof(PuckManager), nameof(PuckManager.GetPlayerPuck))]
+    [HarmonyPatch(typeof(PuckRegistry), nameof(PuckRegistry.GetPlayerPuck))]
     internal static class GoalieTrackPuckPatch
     {
         [HarmonyPrefix]
@@ -16,11 +16,7 @@ namespace PHLPracticeModPack
         {
             try
             {
-                PlayerManager playerManager = MonoBehaviourSingleton<PlayerManager>.Instance;
-                if (playerManager == null)
-                    return true;
-
-                Player player = playerManager.GetPlayerByClientId(clientId);
+                Player player = PlayerRegistry.GetPlayerByClientId(clientId);
                 if (player == null)
                     return true;
 

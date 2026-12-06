@@ -68,6 +68,11 @@ namespace PHLPracticeModPack
             if (instance != null)
                 return;
 
+            // Chat announcer is dedicated-only. Clients must not start the HTTP loop
+            // (or even the 60s waiter) while sitting in the locker room.
+            if (!ModRuntimeContext.IsDedicatedGameServer)
+                return;
+
             instance = host.AddComponent<PremiumMembersAnnouncer>();
         }
 
@@ -497,7 +502,7 @@ namespace PHLPracticeModPack
                 if (nm == null || !nm.IsServer)
                     return;
 
-                ChatManager chat = NetworkBehaviourSingleton<ChatManager>.Instance;
+                ChatManager chat = PuckSingletons.Get<ChatManager>();
                 if (chat == null)
                     chat = UnityEngine.Object.FindFirstObjectByType<ChatManager>();
 

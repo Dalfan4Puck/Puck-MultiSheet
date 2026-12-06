@@ -112,7 +112,7 @@ namespace PHLPracticeModPack
     }
 
     /// <summary>Esc priority: scoreboard open → close board, else stock pause menu.</summary>
-    [HarmonyPatch(typeof(UIManager), "OnPauseActionPerformed")]
+    [HarmonyPatch(typeof(UINavigator), "OnPauseActionPerformed")]
     internal static class RinkMotdPausePatch
     {
         private static bool Prefix()

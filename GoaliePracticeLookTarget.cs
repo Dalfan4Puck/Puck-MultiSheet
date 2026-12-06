@@ -168,13 +168,13 @@ namespace PHLPracticeModPack
             if (!cache.TryGetValue(rinkIndex, out ulong objectId) || objectId == 0)
                 return false;
 
-            PuckManager pm = PuckManager.Instance;
+            PuckManager pm = PuckSingletons.Get<PuckManager>();
             if (pm == null)
                 return false;
 
             try
             {
-                puck = pm.GetPuckByNetworkObjectId(objectId);
+                puck = PuckApiCompat.GetPuckByNetworkObjectId(objectId);
                 if (puck != null && puck.gameObject != null)
                     return true;
             }
@@ -183,7 +183,7 @@ namespace PHLPracticeModPack
             // Fallback when the lookup table lags behind replication (seen on some joining clients).
             try
             {
-                var pucks = pm.GetPucks(false);
+                var pucks = PuckRegistry.GetPucks(false);
                 if (pucks != null)
                 {
                     for (int i = 0; i < pucks.Count; i++)

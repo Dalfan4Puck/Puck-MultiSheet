@@ -46,7 +46,7 @@ namespace PHLPracticeModPack
             {
                 try
                 {
-                    Player local = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+                    Player local = PlayerRegistry.LocalPlayer;
                     if (local != null)
                         nextRole = local.Role == PlayerRole.Goalie ? (byte)0 : (byte)1;
                 }

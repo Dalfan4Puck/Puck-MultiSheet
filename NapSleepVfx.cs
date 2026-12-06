@@ -37,12 +37,12 @@ namespace PHLPracticeModPack
                 return;
             nextRefreshTime = Time.unscaledTime + RefreshSeconds;
 
-            PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+            PlayerManager pm = PuckSingletons.Get<PlayerManager>();
             if (pm == null)
                 return;
 
             HashSet<ulong> active = new HashSet<ulong>();
-            foreach (Player player in pm.GetPlayers())
+            foreach (Player player in PlayerRegistry.GetPlayers())
             {
                 if (player == null)
                     continue;
@@ -397,9 +397,9 @@ namespace PHLPracticeModPack
             try
             {
                 NetworkManager nm = NetworkManager.Singleton;
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
                 Player player = pm != null && nm != null
-                    ? pm.GetPlayerByClientId(nm.LocalClientId)
+                    ? PlayerRegistry.GetPlayerByClientId(nm.LocalClientId)
                     : null;
                 if (player != null)
                 {

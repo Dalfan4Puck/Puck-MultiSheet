@@ -50,9 +50,9 @@ namespace PHLPracticeModPack
         {
             if (!IsPracticeContext()) return false;
 
-            PlayerBody body = movement != null ? movement.PlayerBody : null;
+            PlayerBody body = movement != null ? movement.GetComponent<PlayerBody>() : null;
             Player player = body != null ? body.Player : null;
-            if (player == null || player.IsReplay.Value) return false;
+            if (player == null || player.IsReplay) return false;
             if (FakePlayerDetector.IsFakePlayer(player)) return false;
 
             NetworkManager nm = NetworkManager.Singleton;
@@ -104,7 +104,7 @@ namespace PHLPracticeModPack
             {
                 if (!ShouldApplyMovementCompat(__instance)) return;
 
-                PlayerBody body = __instance != null ? __instance.PlayerBody : null;
+                PlayerBody body = __instance != null ? __instance.GetComponent<PlayerBody>() : null;
                 Player player = body != null ? body.Player : null;
                 if (player == null) return;
 
@@ -148,7 +148,7 @@ namespace PHLPracticeModPack
                 if (!ShouldApplyMovementCompat(__instance)) return __exception;
                 if (!(__exception is NullReferenceException)) return __exception;
 
-                PlayerBody body = __instance != null ? __instance.PlayerBody : null;
+                PlayerBody body = __instance != null ? __instance.GetComponent<PlayerBody>() : null;
                 Player player = body != null ? body.Player : null;
                 if (player == null) return __exception;
 
@@ -361,7 +361,7 @@ namespace PHLPracticeModPack
             private static void Postfix(PlayerBody __instance)
             {
                 if (!IsPracticeContext()) return;
-                if (__instance?.Player == null || __instance.Player.IsReplay.Value) return;
+                if (__instance?.Player == null || __instance.Player.IsReplay) return;
                 if (__instance.Player.Role != PlayerRole.Goalie) return;
                 SeedLegPadHelperFromPads(__instance);
             }

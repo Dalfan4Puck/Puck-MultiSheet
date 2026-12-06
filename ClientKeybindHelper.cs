@@ -21,16 +21,18 @@ namespace PHLPracticeModPack
 
             try
             {
-                UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
+                UIManager ui = PuckSingletons.Get<UIManager>();
                 if (ui != null)
                 {
-                    if (ui.PauseMenu != null && ui.PauseMenu.IsVisible)
+                    UIPauseMenu pause = PuckApiCompat.PauseMenu;
+                    if (pause != null && pause.IsVisible)
                         return false;
-                    if (ui.Chat != null && ui.Chat.IsFocused)
+                    UIChat chat = PuckApiCompat.Chat;
+                    if (chat != null && chat.IsFocused)
                         return false;
                 }
 
-                UISettings settings = MonoBehaviourSingleton<UISettings>.Instance;
+                UISettings settings = PuckSingletons.Get<UISettings>();
                 if (settings != null && settings.IsVisible)
                     return false;
             }

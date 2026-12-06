@@ -131,7 +131,7 @@ namespace PHLPracticeModPack
         {
             try
             {
-                Player local = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+                Player local = PlayerRegistry.LocalPlayer;
                 if (local != null && local.PlayerBody != null)
                     return local.PlayerBody.transform.position;
             }
@@ -144,7 +144,7 @@ namespace PHLPracticeModPack
         {
             try
             {
-                Player local = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+                Player local = PlayerRegistry.LocalPlayer;
                 if (local != null && local.PlayerBody != null)
                     return local.PlayerBody.transform.position;
             }

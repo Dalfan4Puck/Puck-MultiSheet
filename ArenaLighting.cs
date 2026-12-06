@@ -403,7 +403,7 @@ namespace PHLPracticeModPack
                 // Snapshot before the first write so Restore can hand the scene's own sun
                 // back untouched — disabling the mod mid-session must not strand the level
                 // on whatever hour was pinned at the time.
-                int id = light.GetInstanceID();
+                int id = light.GetEntityId().GetHashCode();
                 if (!sunSnapshots.ContainsKey(id))
                 {
                     sunSnapshots[id] = new SunSnapshot

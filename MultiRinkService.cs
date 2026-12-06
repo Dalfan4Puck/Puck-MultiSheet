@@ -40,8 +40,8 @@ namespace PHLPracticeModPack
             Player player = null;
             try
             {
-                var pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                player = pm != null ? pm.GetPlayerByClientId(clientId) : null;
+                var pm = PuckSingletons.Get<PlayerManager>();
+                player = pm != null ? PlayerRegistry.GetPlayerByClientId(clientId) : null;
             }
             catch (Exception ex)
             {
@@ -164,8 +164,8 @@ namespace PHLPracticeModPack
 
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                Player player = pm != null ? pm.GetPlayerByClientId(clientId) : null;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
+                Player player = pm != null ? PlayerRegistry.GetPlayerByClientId(clientId) : null;
                 if (player?.PlayerBody != null && cfg?.Rinks != null && cfg.Rinks.Count > 0)
                     return RinkLocator.NearestRink(cfg, player.PlayerBody.transform.position);
             }
@@ -290,7 +290,7 @@ namespace PHLPracticeModPack
 
         private static void TeleportBody(PlayerBody body, Vector3 position, Quaternion rotation)
         {
-            body.Server_Teleport(position, rotation);
+            PuckApiCompat.Teleport(body, position, rotation);
         }
 
         internal static void RefreshChunkSlot(PlayerBody body)
@@ -301,6 +301,12 @@ namespace PHLPracticeModPack
                 SynchronizedObject sync = body.GetComponent<SynchronizedObject>();
                 if (sync != null)
                     CL_ChunkSyncServer.InitSlot(sync);
+
+                // The stick is not a child of the body, so its chunk stays on the
+                // rink it left unless we announce the new one with it.
+                Stick stick = body.Player != null ? body.Player.Stick : null;
+                if (stick != null && stick.SynchronizedObject != null)
+                    CL_ChunkSyncServer.InitSlot(stick.SynchronizedObject);
             }
             catch (Exception ex)
             {

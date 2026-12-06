@@ -54,18 +54,23 @@ namespace PHLPracticeModPack
             if (!PracticeFlow.ServerActive) return;
 
             PlayerManager pm;
-            try { pm = MonoBehaviourSingleton<PlayerManager>.Instance; }
+            try { pm = PuckSingletons.Get<PlayerManager>(); }
             catch { return; }
             if (pm == null) return;
 
             ApplyPendingRoleSwitchVelocities(pm);
 
-            foreach (Player player in pm.GetPlayers())
+            foreach (Player player in PlayerRegistry.GetPlayers())
             {
                 if (player == null) continue;
                 try
                 {
-                    if (player.IsReplay.Value) continue;
+                    if (player.IsReplay) continue;
+                    // NPC goalies are already in Play as Role=Goalie. The join path
+                    // below writes Attacker, which leaves the goalie mesh in its bind pose.
+                    if (MaxPractice.GoalieAIManager.IsAIGoalieClientId(player.OwnerClientId)
+                        || PuckChasers.GoalieAIManager.IsAIGoalieClientId(player.OwnerClientId))
+                        continue;
 
                     if (player.Phase == PlayerPhase.TeamSelect && !autoTeamed.Contains(player.OwnerClientId))
                     {
@@ -226,9 +231,9 @@ namespace PHLPracticeModPack
             MultiRinkConfig cfg = MultiRinkConfig.Current;
 
             PlayerManager pm;
-            try { pm = MonoBehaviourSingleton<PlayerManager>.Instance; }
+            try { pm = PuckSingletons.Get<PlayerManager>(); }
             catch { pm = null; }
-            Player player = pm != null ? pm.GetPlayerByClientId(clientId) : null;
+            Player player = pm != null ? PlayerRegistry.GetPlayerByClientId(clientId) : null;
             if (player == null)
             {
                 message = "Could not find your player.";
@@ -433,7 +438,7 @@ namespace PHLPracticeModPack
             List<ulong> finished = null;
             foreach (KeyValuePair<ulong, RoleSwitchVelocity> entry in pendingRoleVelocities)
             {
-                Player player = pm.GetPlayerByClientId(entry.Key);
+                Player player = PlayerRegistry.GetPlayerByClientId(entry.Key);
                 if (player?.PlayerBody == null)
                     continue;
 
@@ -495,15 +500,19 @@ namespace PHLPracticeModPack
             try
             {
                 var target = AccessTools.Method(
-                    typeof(StandardGameMode<PublicGameModeConfig>), "OnPlayerPhaseChanged");
+                    typeof(StandardGameMode<PublicGameModeConfig>), "HandlePlayerPhaseChanged");
                 var prefix = AccessTools.Method(
                     typeof(PracticeFlowServer), nameof(OnPlayerPhaseChangedPrefix));
                 if (target == null)
                 {
-                    Debug.LogWarning("[PHLPractice] StandardGameMode.OnPlayerPhaseChanged not found; positionless spawns unavailable.");
+                    Debug.LogWarning("[PHLPractice] StandardGameMode.HandlePlayerPhaseChanged not found; positionless spawns unavailable.");
                     return;
                 }
                 harmony.Patch(target, prefix: new HarmonyMethod(prefix));
+                var spawn = AccessTools.Method(typeof(Player), nameof(Player.Server_SpawnCharacter));
+                var stickFinalizer = AccessTools.Method(typeof(PracticeFlowServer), nameof(StickSpawnFinalizer));
+                if (spawn != null && stickFinalizer != null)
+                    harmony.Patch(spawn, finalizer: new HarmonyMethod(stickFinalizer));
                 PracticeLog.Info("[PHLPractice] Positionless spawn patch installed.");
             }
             catch (Exception ex)
@@ -549,6 +558,31 @@ namespace PHLPracticeModPack
                 Debug.LogWarning("[PHLPractice] Positionless spawn failed: " + ex.Message + "\n" + ex.StackTrace);
             }
             return false;
+        }
+
+        /// <summary>
+        /// Server_SpawnCharacter spawns the body, then reads StickPositioner. That field is
+        /// assigned in OnNetworkPostSpawn, which has not run yet, so the stick line throws
+        /// and the player is left with a body and no stick. Spawn the stick from the body.
+        /// </summary>
+        private static Exception StickSpawnFinalizer(Player __instance, PlayerRole role, Exception __exception)
+        {
+            if (__exception == null || __instance == null || __instance.PlayerBody == null || __instance.Stick != null)
+                return __exception;
+            try
+            {
+                Vector3 right = __instance.PlayerBody.transform.right;
+                if (right.sqrMagnitude < 0.0001f) right = Vector3.right;
+                Vector3 pos = __instance.PlayerBody.transform.position + Vector3.up * 0.9f;
+                __instance.Server_SpawnStick(pos, Quaternion.LookRotation(right, Vector3.up), role);
+                Debug.LogWarning("[PHLPractice] Recovered stick spawn after " + __exception.GetType().Name);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning("[PHLPractice] Stick recovery failed: " + ex.Message);
+                return __exception;
+            }
         }
     }
 
@@ -609,7 +643,6 @@ namespace PHLPracticeModPack
         private static Quaternion originalLocalRot;
         private static float originalFarClip;
         private static float originalFov;
-        private static bool originalFog;
 
         private static UnityEngine.UIElements.Label clockLabel;
         private static UIGameState clockOwner;
@@ -643,8 +676,9 @@ namespace PHLPracticeModPack
             if (!IsOnPracticeServer) return false;
             try
             {
-                UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-                if (ui != null && ui.PauseMenu != null) ui.PauseMenu.Hide();
+                UIManager ui = PuckSingletons.Get<UIManager>();
+                UIPauseMenu pause = PuckApiCompat.PauseMenu;
+                if (pause != null) PuckApiCompat.SetViewDisplayed(pause, false);
             }
             catch { }
             try { RinkScoreboardTab.OpenRinksTab(); }
@@ -693,8 +727,8 @@ namespace PHLPracticeModPack
 
             try
             {
-                UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-                UIGameState gameState = ui != null ? ui.GameState : null;
+                UIManager ui = PuckSingletons.Get<UIManager>();
+                UIGameState gameState = PuckApiCompat.GameStateView;
                 if (gameState == null)
                 {
                     clockLabel = null;
@@ -768,7 +802,7 @@ namespace PHLPracticeModPack
             {
                 if (IsOnPracticeServer)
                 {
-                    Player local = MonoBehaviourSingleton<PlayerManager>.Instance?.GetLocalPlayer();
+                    Player local = PlayerRegistry.LocalPlayer;
                     wantOverhead = local != null
                         && local.Phase == PlayerPhase.PositionSelect
                         && !local.IsCharacterSpawned;
@@ -792,9 +826,9 @@ namespace PHLPracticeModPack
             catch { }
             if (cam == null) { ReleaseCamera(); return; }
 
-            if (cam.Type != CameraType.BluePositionSelection
-                && cam.Type != CameraType.RedPositionSelection
-                && cam.Type != CameraType.Cinematic)
+            if (cam.Type != GameCameraType.BluePositionSelection
+                && cam.Type != GameCameraType.RedPositionSelection
+                && cam.Type != GameCameraType.Cinematic)
             {
                 ReleaseCamera();
                 return;
@@ -807,10 +841,9 @@ namespace PHLPracticeModPack
                 originalLocalPos = cam.transform.localPosition;
                 originalLocalRot = cam.transform.localRotation;
 
-                // The scene cameras only need to see one rink, so their far clip is
-                // short and scene fog washes out distant sheets — the overhead view
-                // sits ~250-330 m from the far rinks. Extend the clip and kill fog
-                // while the shot is active (both restored on release).
+                // Overhead shot sits hundreds of metres from the far sheets — extend
+                // far clip so they stay in frustum. Do not touch scene fog; gameplay
+                // blur on rinks 2–6 is not fog (see CloneVisualProxy mip streaming).
                 Camera unity = cam.UnityCamera != null ? cam.UnityCamera : cam.GetComponent<Camera>();
                 if (unity != null)
                 {
@@ -819,8 +852,6 @@ namespace PHLPracticeModPack
                     unity.farClipPlane = Mathf.Max(unity.farClipPlane, 1500f);
                     unity.fieldOfView = 62f;
                 }
-                originalFog = RenderSettings.fog;
-                RenderSettings.fog = false;
             }
 
             Vector3 pos;
@@ -882,7 +913,6 @@ namespace PHLPracticeModPack
                     unity.farClipPlane = originalFarClip;
                     unity.fieldOfView = originalFov;
                 }
-                RenderSettings.fog = originalFog;
             }
             catch { }
             grabbedCamera = null;
@@ -895,31 +925,35 @@ namespace PHLPracticeModPack
     /// (positions don't exist here), team select only when it wasn't deliberately
     /// requested through the Esc menu.
     /// </summary>
-    [HarmonyPatch(typeof(UIView), "Show")]
+    [HarmonyPatch(typeof(UIPositionSelect), "get_ShouldBeVisible")]
     internal static class PracticeSelectScreenShowPatch
     {
-        private static bool Prefix(UIView __instance, ref bool __result)
+        private static bool Prefix(ref bool __result)
         {
-            if (__instance is UIPositionSelect && PracticeFlowClient.IsOnPracticeServer)
-            {
-                __result = false;
-                return false;
-            }
-            if (__instance is UITeamSelect && PracticeFlowClient.BlockTeamSelect)
-            {
-                __result = false;
-                return false;
-            }
-            return true;
+            if (!PracticeFlowClient.IsOnPracticeServer) return true;
+            __result = false;
+            return false;
         }
     }
 
-    [HarmonyPatch(typeof(UIView), "Hide")]
+    [HarmonyPatch(typeof(UITeamSelect), "get_ShouldBeVisible")]
     internal static class PracticeTeamSelectHidePatch
+    {
+        private static bool Prefix(ref bool __result)
+        {
+            if (!PracticeFlowClient.BlockTeamSelect) return true;
+            __result = false;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(UIView), "HandleHidden")]
+    internal static class PracticeTeamSelectHiddenPatch
     {
         private static void Postfix(UIView __instance)
         {
-            if (__instance is UITeamSelect) PracticeFlowClient.ClearManualTeamSelect();
+            if (!(__instance is UITeamSelect)) return;
+            PracticeFlowClient.ClearManualTeamSelect();
         }
     }
 
@@ -962,13 +996,13 @@ namespace PHLPracticeModPack
     /// Block stock position select on practice servers — role toggle is client-keybound
     /// via <see cref="ClientKeybindRuntime"/> and MOTD RPC.
     /// </summary>
-    [HarmonyPatch(typeof(StandardGameMode<PublicGameModeConfig>), "OnPlayerRequestPositionSelect")]
+    [HarmonyPatch(typeof(StandardGameMode<PublicGameModeConfig>), "HandlePlayerPositionSelectRequested")]
     internal static class PracticePositionSelectTogglePatch
     {
         private static bool Prefix(Player player)
         {
             if (!PracticeFlow.ServerActive) return true;
-            if (player == null || player.IsReplay.Value) return true;
+            if (player == null || player.IsReplay) return true;
             return false;
         }
     }
@@ -977,17 +1011,17 @@ namespace PHLPracticeModPack
     /// Practice players are positionless — never let a claimed RW/C marker overwrite
     /// skater/goalie role from the menu or P key (StandardGameMode.OnPlayerPositionChanged).
     /// </summary>
-    [HarmonyPatch(typeof(StandardGameMode<PublicGameModeConfig>), "OnPlayerPositionChanged")]
+    [HarmonyPatch(typeof(StandardGameMode<PublicGameModeConfig>), "HandlePlayerPositionChanged")]
     internal static class PracticeBlockPositionRolePatch
     {
         private static bool Prefix(Player player)
         {
             if (!PracticeFlow.ServerActive) return true;
-            if (player == null || player.IsReplay.Value) return true;
-            if (FakePlayerDetector.IsFakePlayer(player)
-                || GoalieAIManager.IsAIGoalie(player)
-                || GoalieAIManager.IsAIGoalieClientId(player.OwnerClientId))
-                return true;
+            if (player == null || player.IsReplay) return true;
+            // Claiming a marker writes that marker's role onto the player. NPC goalies
+            // are spawned with Role=Goalie and no marker; this write sets Attacker or
+            // None, ApplyCustomizations turns the pads and mask off, and the goalie
+            // prefab is left looking like a skater.
             return false;
         }
     }
@@ -1010,9 +1044,12 @@ namespace PHLPracticeModPack
     [HarmonyPatch(typeof(UIGameState), "SetPhase")]
     internal static class PracticePhaseLabelPatch
     {
-        private static void Prefix(ref string text)
+        private static void Postfix(UIGameState __instance)
         {
-            if (PracticeFlowClient.IsOnPracticeServer) text = "PRACTICE";
+            if (!PracticeFlowClient.IsOnPracticeServer) return;
+            var label = AccessTools.Field(typeof(UIGameState), "phaseLabel")
+                ?.GetValue(__instance) as UnityEngine.UIElements.Label;
+            if (label != null) label.text = "PRACTICE";
         }
     }
 }

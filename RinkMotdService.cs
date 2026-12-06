@@ -133,11 +133,17 @@ namespace PHLPracticeModPack
 
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
                 if (pm == null) return counts;
-                foreach (Player player in pm.GetPlayers())
+                foreach (Player player in PlayerRegistry.GetPlayers())
                 {
                     if (player == null || player.PlayerBody == null) continue;
+                    try
+                    {
+                        if (FakePlayerDetector.IsAnyFakeClientId(player.OwnerClientId))
+                            continue;
+                    }
+                    catch { }
                     int rink = RinkLocator.NearestRink(cfg, player.PlayerBody.transform.position);
                     if (rink >= 0 && rink < counts.Length) counts[rink]++;
                 }
@@ -158,9 +164,9 @@ namespace PHLPracticeModPack
             int count = 0;
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
                 if (pm == null) return 0;
-                foreach (Player player in pm.GetPlayers())
+                foreach (Player player in PlayerRegistry.GetPlayers())
                 {
                     if (player == null || player.PlayerBody == null) continue;
                     if (FakePlayerDetector.IsAnyFakePlayer(player)) continue;
@@ -169,7 +175,7 @@ namespace PHLPracticeModPack
                         if (FakePlayerDetector.IsAnyFakeClientId(player.OwnerClientId)) continue;
                     }
                     catch { }
-                    try { if (player.IsReplay != null && player.IsReplay.Value) continue; } catch { }
+                    try { if (player.IsReplay) continue; } catch { }
 
                     int rink = RinkLocator.NearestRink(cfg, player.PlayerBody.transform.position);
                     if (rink == rinkIndex) count++;
@@ -193,7 +199,7 @@ namespace PHLPracticeModPack
                 if (FakePlayerDetector.IsAnyFakeClientId(player.OwnerClientId)) return false;
             }
             catch { }
-            try { if (player.IsReplay != null && player.IsReplay.Value) return false; } catch { }
+            try { if (player.IsReplay) return false; } catch { }
 
             try
             {
@@ -220,8 +226,8 @@ namespace PHLPracticeModPack
             int currentIndex = -1;
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                Player player = pm != null ? pm.GetPlayerByClientId(clientId) : null;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
+                Player player = pm != null ? PlayerRegistry.GetPlayerByClientId(clientId) : null;
                 if (player != null && player.PlayerBody != null)
                     currentIndex = RinkLocator.NearestRink(cfg, player.PlayerBody.transform.position);
             }
@@ -463,7 +469,7 @@ namespace PHLPracticeModPack
             {
                 try
                 {
-                    ChatManager chat = NetworkBehaviourSingleton<ChatManager>.Instance
+                    ChatManager chat = PuckSingletons.Get<ChatManager>()
                         ?? UnityEngine.Object.FindFirstObjectByType<ChatManager>();
                     chat?.Server_SendChatMessage(payload, null, new[] { id });
                 }
@@ -735,8 +741,8 @@ namespace PHLPracticeModPack
         {
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-                Player player = pm != null ? pm.GetPlayerByClientId(clientId) : null;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
+                Player player = pm != null ? PlayerRegistry.GetPlayerByClientId(clientId) : null;
                 if (player != null && player.Role == PlayerRole.Goalie) return 1;
             }
             catch { }
@@ -792,8 +798,8 @@ namespace PHLPracticeModPack
             if (MultiRinkService.GetActiveRinkIndex(clientId) == rinkIndex)
                 return true;
 
-            PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
-            Player player = pm != null ? pm.GetPlayerByClientId(clientId) : null;
+            PlayerManager pm = PuckSingletons.Get<PlayerManager>();
+            Player player = pm != null ? PlayerRegistry.GetPlayerByClientId(clientId) : null;
             if (player == null)
             {
                 message = "Player not found.";
@@ -810,17 +816,15 @@ namespace PHLPracticeModPack
         internal static bool IsAdminPlayer(Player player)
         {
             if (player == null) return false;
-            if (player.AdminLevel != null && player.AdminLevel.Value > 0)
+            if (player.AdminLevel > 0 || player.IsServerAdmin)
                 return true;
 
             try
             {
-                ServerManager instance = NetworkBehaviourSingleton<ServerManager>.Instance;
-                if (instance?.AdminManager == null)
-                    return false;
-                AdminManager adminManager = instance.AdminManager;
-                FixedString32Bytes value = player.SteamId.Value;
-                return adminManager.IsSteamIdAdmin(value.ToString());
+                AdminManager admin = PuckSingletons.Get<AdminManager>();
+                if (admin == null)
+                    admin = PuckSingletons.Get<ServerManager>()?.AdminManager;
+                return admin != null && admin.IsServerAdmin(player.OwnerClientId, player.SteamId);
             }
             catch
             {

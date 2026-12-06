@@ -1,4 +1,5 @@
 using HarmonyLib;
+using Unity.Netcode;
 using UnityEngine;
 
 namespace PHLPracticeModPack
@@ -7,6 +8,14 @@ namespace PHLPracticeModPack
     {
         private void Update()
         {
+            if (!ModRuntimeContext.IsDedicatedGameServer)
+            {
+                PHLPracticeModPackPlugin.TickLazySession();
+                NetworkManager nm = NetworkManager.Singleton;
+                if (nm == null || (!nm.IsClient && !nm.IsServer))
+                    return;
+            }
+
             ModPatchInstaller.TickDeferredInstalls();
             RinkMotdService.Tick();
             RinkStripVote.Tick();
@@ -28,6 +37,10 @@ namespace PHLPracticeModPack
         private void LateUpdate()
         {
             if (!ModRuntimeContext.ShouldInstallClientPresentation()) return;
+
+            NetworkManager nm = NetworkManager.Singleton;
+            if (nm == null || (!nm.IsClient && !nm.IsServer))
+                return;
 
             PracticeFlowClient.LateTick();
             RinkPreview.LateTick();

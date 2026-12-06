@@ -10,8 +10,8 @@ using UnityEngine.Rendering;
 using PHLPracticeModPack;
 
 /// <summary>
-/// PuckLargeLevel compatibility surface — harmony targets and static state used by
-/// vendored PuckSpawnSync. Not an IPuckPlugin; PHLPracticeModPackPlugin owns lifecycle.
+/// PuckLargeLevel compatibility surface — harmony targets and static state for MultiSheet.
+/// Not an IPuckPlugin; PHLPracticeModPackPlugin owns lifecycle.
 /// </summary>
 public static class CustomLevelPlugin
 {
@@ -63,7 +63,7 @@ public static class CustomLevelPlugin
                 PracticeLog.Info("[PHLPractice] Multi-rink mode: vanilla base-game rink clones (no AssetBundle).");
             }
 
-            if (GameObject.FindFirstObjectByType<LevelController>() != null)
+            if (UnityEngine.Object.FindFirstObjectByType<Level>() != null)
             {
                 PracticeLog.Info("[PHLPractice] Level already active — running level hooks now.");
                 OnLevelAwake();
@@ -144,23 +144,24 @@ public static class CustomLevelPlugin
 
     private static void InstallLevelPatches()
     {
-        MethodInfo awake = typeof(LevelController).GetMethod("Awake",
+        MethodInfo levelSpawn = typeof(Level).GetMethod("OnNetworkPostSpawn",
             BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        if (awake != null)
-            harmony.Patch(awake, postfix: new HarmonyMethod(typeof(CustomLevelPlugin), nameof(OnLevelAwake)));
+        if (levelSpawn != null)
+            harmony.Patch(levelSpawn, postfix: new HarmonyMethod(typeof(CustomLevelPlugin), nameof(OnLevelAwake)));
 
-        MethodInfo spawnPucks = typeof(PuckManager).GetMethod("Server_SpawnPucksForPhase",
-            BindingFlags.Instance | BindingFlags.Public);
+        MethodInfo spawnPucks = typeof(PuckManager).GetMethod("OnPucksForPhaseSpawnRequested",
+            BindingFlags.Instance | BindingFlags.NonPublic);
         if (spawnPucks != null)
             harmony.Patch(spawnPucks, prefix: new HarmonyMethod(typeof(CustomLevelPlugin), nameof(PreventPuckSpawn)));
 
         if (ModRuntimeContext.IsDedicatedGameServer) return;
 
-        MethodInfo chatStart = typeof(UIChat).GetMethod("StartInput", BindingFlags.Instance | BindingFlags.Public);
+        const BindingFlags chatFlags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        MethodInfo chatStart = typeof(UIChat).GetMethod("StartInput", chatFlags);
         if (chatStart != null)
             harmony.Patch(chatStart, postfix: new HarmonyMethod(typeof(CustomLevelPlugin), nameof(OnChatStartInput)));
 
-        MethodInfo chatStop = typeof(UIChat).GetMethod("StopInput", BindingFlags.Instance | BindingFlags.Public);
+        MethodInfo chatStop = typeof(UIChat).GetMethod("StopInput", chatFlags);
         if (chatStop != null)
             harmony.Patch(chatStop, postfix: new HarmonyMethod(typeof(CustomLevelPlugin), nameof(OnChatStopInput)));
 
@@ -231,26 +232,9 @@ public static class CustomLevelPlugin
     {
         try
         {
-            UIChat uiChat = GameObject.FindFirstObjectByType<UIChat>();
-            if (uiChat == null) return;
-            MethodInfo addMsg = typeof(UIChat).GetMethod("AddChatMessage",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            if (addMsg == null) return;
-
-            Type chatMsgType = typeof(ChatMessage);
-            object chatMsg = Activator.CreateInstance(chatMsgType);
-            FieldInfo contentField = chatMsgType.GetField("Content",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            FieldInfo isSystemField = chatMsgType.GetField("IsSystem",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
-            if (contentField != null)
-            {
-                object fsInstance = Activator.CreateInstance(contentField.FieldType, msg);
-                contentField.SetValue(chatMsg, fsInstance);
-            }
-            isSystemField?.SetValue(chatMsg, true);
-            addMsg.Invoke(uiChat, new object[] { chatMsg, Units.Imperial, false });
+            ChatManager chat = PuckSingletons.Get<ChatManager>();
+            if (chat == null) return;
+            chat.AddChatMessage(ChatMessage.CreateSystem(msg));
         }
         catch (Exception ex)
         {
@@ -301,7 +285,6 @@ public static class CustomLevelPlugin
             if (spawnedServerRoot != null) { UnityEngine.Object.Destroy(spawnedServerRoot); spawnedServerRoot = null; }
             if (spawnedClientRoot != null) { UnityEngine.Object.Destroy(spawnedClientRoot); spawnedClientRoot = null; }
 
-            ModPatchInstaller.TryInstallDeferredCtuCompat(null);
             TryPatchPracticeHelpers();
 
             bool isServer = NetworkManager.Singleton?.IsServer ?? true;
@@ -318,6 +301,10 @@ public static class CustomLevelPlugin
                 {
                     NetworkManager.Singleton.CustomMessagingManager.RegisterNamedMessageHandler(
                         CL_ChunkSyncServer.CmmName, OnClientChunkMessage);
+                    // The server's scene-sync snapshot is sent before this handler
+                    // exists. Ask again now so goalies already on the ice get a slot
+                    // and their renderers are turned back on.
+                    CL_ChunkSyncServer.RequestSnapshot();
                 }
                 catch (Exception ex)
                 {
@@ -388,7 +375,7 @@ public static class CustomLevelPlugin
                 }
             }
 
-            EnsurePuckSpawnSync(isServer, isClient);
+            // R-key practice puck spawn removed — drills / MultiRinkPuckSpawner still spawn pucks.
             PatchPuckGuardsIfNeeded(isServer);
 
             // Pure clients only expand bounds once the server is confirmed (see
@@ -428,6 +415,8 @@ public static class CustomLevelPlugin
         }
         CL_NetworkBoundsPatch.EnsurePatched();
         CL_NetworkBoundsPatch.EnableChunks();
+        // A single late announce can arm decode without ever listing the goalie.
+        CL_ChunkSyncServer.RequestSnapshot();
     }
 
     /// <summary>
@@ -922,29 +911,21 @@ public static class CustomLevelPlugin
 
     private static void HideMinimap()
     {
-        UIMinimap minimap = GameObject.FindFirstObjectByType<UIMinimap>();
-        minimap?.Hide();
+        PuckApiCompat.SetViewDisplayed(PuckApiCompat.Minimap, false);
     }
 
-    private static void EnsurePuckSpawnSync(bool isServer, bool isClient)
-    {
-        if (GameObject.Find("PHL_PuckSpawnSync") != null) return;
-
-        var syncObj = new GameObject("PHL_PuckSpawnSync");
-        syncObj.AddComponent<PuckSpawnSync>();
-        UnityEngine.Object.DontDestroyOnLoad(syncObj);
-        PracticeLog.Info("[PHLPractice] PuckSpawnSync added (server=" + isServer + ", client=" + isClient + ").");
-    }
 
     private static void PatchPuckGuardsIfNeeded(bool isServer)
     {
         if (!isServer || harmony == null) return;
 
-        MethodInfo despawnPuck = typeof(PuckManager).GetMethod("Server_DespawnPuck",
-            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        MethodInfo despawnPuck = typeof(PuckManager).GetMethod("DespawnPuck",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
         if (despawnPuck != null)
             harmony.Patch(despawnPuck, prefix: new HarmonyMethod(typeof(CustomLevelPlugin), nameof(PreventPuckDespawn)));
 
+        // These PuckManager movers are gone in the current build. Faceoffs no longer
+        // go through a named method, so there is nothing to retarget.
         string[] moveMethods =
         {
             "Server_MovePuck", "Server_ResetPuck", "Server_FaceOffDrop",
@@ -964,21 +945,15 @@ public static class CustomLevelPlugin
         Level level = GameObject.FindFirstObjectByType<Level>();
         if (level == null || rinks == null || rinks.Count == 0) return;
 
-        // The minimap needs the original single-rink bounds to draw correctly.
+        // Capture single-rink bounds for MinimapRinkView. Do NOT rewrite Level.Bounds:
+        // CompTweaksUnlimited (and other Adobe-lineage mods) read Bounds.center as
+        // center ice. Expanding the AABB to span every sheet wedges those mods even
+        // when their arena-scale settings are identity/disabled. Multi-rink positions
+        // are handled by chunk sync; the minimap uses CaptureVanillaBounds + its own patch.
         MinimapRinkView.CaptureVanillaBounds(level.Bounds);
-
-        Vector3 min = rinks[0].Origin;
-        Vector3 max = rinks[0].Origin;
-        for (int i = 1; i < rinks.Count; i++)
-        {
-            Vector3 o = rinks[i].Origin;
-            min = Vector3.Min(min, o);
-            max = Vector3.Max(max, o);
-        }
-
-        Vector3 center = (min + max) * 0.5f;
-        Vector3 size = max - min + new Vector3(120f, 50f, 120f);
-        level.Bounds = new Bounds(center, size);
+        PracticeLog.Info("[PHLPractice] Level.Bounds left at vanilla single-rink size " +
+                  $"(center={level.Bounds.center}, size={level.Bounds.size}) for CTU coexistence; " +
+                  $"{rinks.Count} rink(s) use chunk sync.");
     }
 
     private static void TryPatchPracticeHelpers()

@@ -2827,6 +2827,12 @@ public class RadioController : MonoBehaviour
 
     private void TryStartPlayback(int? firstIndex = null)
     {
+        // Server snapshot owns the track. RegisterSpeaker used to fall through to
+        // playlist index 0 while the live track was still downloading, so join
+        // played that song and then cut to the real one.
+        if (IsSyncedPlayback)
+            return;
+
         if (!libraryReady || !listeningEnabled || tracks == null || tracks.Length == 0)
             return;
 

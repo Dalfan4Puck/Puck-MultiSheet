@@ -56,6 +56,7 @@ namespace PHLPracticeModPack
         private static Button menuTabButton;
         /// <summary>Set while we intentionally close the board so the hold-open patch lets it through.</summary>
         private static bool allowHideOnce;
+        private static bool holdOpen;
         /// <summary>Vertical bump applied once per scoreboard open — never per tab switch.</summary>
         private static bool boardPositionApplied;
         private static float appliedMarginTop = -1f;
@@ -68,8 +69,8 @@ namespace PHLPracticeModPack
             if (MultiSheetClientSettings.SkipScoreboardUi || MultiSheetClientSettings.SkipMotdUi)
                 return false;
 
-            UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-            UIScoreboard scoreboard = ui != null ? ui.Scoreboard : null;
+            UIManager ui = PuckSingletons.Get<UIManager>();
+            UIScoreboard scoreboard = PuckApiCompat.Scoreboard;
             if (scoreboard == null) return false;
 
             if (autoShownThisConnection && scoreboard.IsVisible && menuPaneActive)
@@ -78,9 +79,11 @@ namespace PHLPracticeModPack
             autoShownThisConnection = true;
             pendingAutoOpen = false;
             sessionPreferRinksTab = true;
+            holdOpen = true;
 
+            Install(scoreboard);
             if (!scoreboard.IsVisible)
-                scoreboard.Show();
+                PuckApiCompat.SetViewDisplayed(scoreboard, true);
             else if (!menuPaneActive)
                 ShowMenuTab();
 
@@ -108,12 +111,14 @@ namespace PHLPracticeModPack
             if (MultiSheetClientSettings.SkipScoreboardUi) return;
 
             sessionPreferRinksTab = true;
-            UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-            UIScoreboard scoreboard = ui != null ? ui.Scoreboard : null;
+            holdOpen = true;
+            UIManager ui = PuckSingletons.Get<UIManager>();
+            UIScoreboard scoreboard = PuckApiCompat.Scoreboard;
             if (scoreboard == null) return;
 
+            Install(scoreboard);
             if (!scoreboard.IsVisible)
-                scoreboard.Show();
+                PuckApiCompat.SetViewDisplayed(scoreboard, true);
             else
                 ShowMenuTab();
         }
@@ -123,8 +128,8 @@ namespace PHLPracticeModPack
         {
             try
             {
-                UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-                UIScoreboard scoreboard = ui != null ? ui.Scoreboard : null;
+                UIManager ui = PuckSingletons.Get<UIManager>();
+                UIScoreboard scoreboard = PuckApiCompat.Scoreboard;
                 return scoreboard != null && scoreboard.IsVisible;
             }
             catch
@@ -146,10 +151,10 @@ namespace PHLPracticeModPack
 
             try
             {
-                UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-                UIPauseMenu pause = ui != null ? ui.PauseMenu : null;
+                UIManager ui = PuckSingletons.Get<UIManager>();
+                UIPauseMenu pause = PuckApiCompat.PauseMenu;
                 if (pause != null && pause.IsVisible)
-                    pause.Hide();
+                    PuckApiCompat.SetViewDisplayed(pause, false);
             }
             catch { }
 
@@ -163,7 +168,7 @@ namespace PHLPracticeModPack
         internal static bool ShouldBlockHide()
         {
             return enabled && !MultiSheetClientSettings.SkipScoreboardUi &&
-                   menuPaneActive && !allowHideOnce;
+                   (holdOpen || menuPaneActive) && !allowHideOnce;
         }
 
         internal static void Install(UIScoreboard scoreboard)
@@ -398,12 +403,12 @@ namespace PHLPracticeModPack
         private static System.Collections.Generic.List<Button> FindMenuTabButtons()
         {
             var tabs = new System.Collections.Generic.List<Button>();
-            UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager ui = PuckSingletons.Get<UIManager>();
             if (ui == null) return tabs;
             try
             {
-                if (ui.Scoreboard != null && ui.Scoreboard.View != null)
-                    ui.Scoreboard.View.Query<Button>(MenuTabName).ForEach(t => { if (t != null) tabs.Add(t); });
+                if (PuckApiCompat.Scoreboard != null && PuckApiCompat.Scoreboard.View != null)
+                    PuckApiCompat.Scoreboard.View.Query<Button>(MenuTabName).ForEach(t => { if (t != null) tabs.Add(t); });
             }
             catch { }
             return tabs;
@@ -421,12 +426,12 @@ namespace PHLPracticeModPack
             ShowScoreboardTab();
             try
             {
-                UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
-                UIScoreboard scoreboard = ui != null ? ui.Scoreboard : null;
+                UIManager ui = PuckSingletons.Get<UIManager>();
+                UIScoreboard scoreboard = PuckApiCompat.Scoreboard;
                 if (scoreboard != null)
                 {
                     allowHideOnce = true;
-                    try { scoreboard.Hide(); }
+                    try { PuckApiCompat.SetViewDisplayed(scoreboard, false); }
                     finally { allowHideOnce = false; }
                 }
             }
@@ -480,9 +485,9 @@ namespace PHLPracticeModPack
         internal static void HandleTabPressed(UIManager ui)
         {
             if (!enabled || MultiSheetClientSettings.SkipScoreboardUi ||
-                !PracticeFlowClient.IsOnPracticeServer || ui == null) return;
+                !PracticeFlowClient.IsOnPracticeServer) return;
 
-            UIScoreboard scoreboard = ui.Scoreboard;
+            UIScoreboard scoreboard = PuckApiCompat.Scoreboard;
             if (scoreboard == null) return;
 
             if (scoreboard.IsVisible)
@@ -491,7 +496,7 @@ namespace PHLPracticeModPack
                 return;
             }
 
-            scoreboard.Show();
+            PuckApiCompat.SetViewDisplayed(scoreboard, true);
             RestoreSessionTab();
         }
 
@@ -508,6 +513,7 @@ namespace PHLPracticeModPack
             RinkPanelBuilder.CloseStripPracticeMenu();
             InvalidateCardCache();
             menuPaneActive = false;
+            holdOpen = false;
             sessionPreferRinksTab = true;
             autoShownThisConnection = false;
             pendingAutoOpen = false;
@@ -522,6 +528,7 @@ namespace PHLPracticeModPack
         {
             enabled = false;
             menuPaneActive = false;
+            holdOpen = false;
             sessionPreferRinksTab = true;
             allowHideOnce = false;
             boardPositionApplied = false;
@@ -647,6 +654,7 @@ namespace PHLPracticeModPack
         private static void ShowScoreboardTab()
         {
             menuPaneActive = false;
+            holdOpen = false;
             RinkPanelBuilder.CloseStripPracticeMenu();
 
             if (rinkPane != null)
@@ -778,10 +786,10 @@ namespace PHLPracticeModPack
         {
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
                 if (pm == null) return 0;
                 int count = 0;
-                foreach (Player player in pm.GetPlayers())
+                foreach (Player player in PlayerRegistry.GetPlayers())
                     if (player != null && !FakePlayerDetector.ShouldExcludeFromPopulation(player))
                         count++;
                 return count;
@@ -852,18 +860,18 @@ namespace PHLPracticeModPack
 
         private static void RemoveAllInjected()
         {
-            UIManager ui = MonoBehaviourSingleton<UIManager>.Instance;
+            UIManager ui = PuckSingletons.Get<UIManager>();
             if (ui == null) return;
 
             try
             {
-                if (ui.Scoreboard != null)
+                if (PuckApiCompat.Scoreboard != null)
                 {
-                    VisualElement board = GetScoreboardContainer(ui.Scoreboard);
+                    VisualElement board = GetScoreboardContainer(PuckApiCompat.Scoreboard);
                     if (board != null)
                         RemoveInjectedUnder(board);
-                    else if (ui.Scoreboard.View != null)
-                        RemoveInjectedUnder(ui.Scoreboard.View);
+                    else if (PuckApiCompat.Scoreboard.View != null)
+                        RemoveInjectedUnder(PuckApiCompat.Scoreboard.View);
                 }
             }
             catch { }
@@ -910,14 +918,15 @@ namespace PHLPracticeModPack
         }
     }
 
-    [HarmonyPatch(typeof(UIView), "Show")]
+    // HandleShown is declared on UIView. UIScoreboard does not override it, and a
+    // Harmony string patch on the subclass resolves to null.
+    [HarmonyPatch(typeof(UIView), "HandleShown")]
     [HarmonyAfter(RinkScoreboardTab.StatsTooltipHarmonyId)]
     internal static class RinkScoreboardTabShowPatch
     {
         private static void Postfix(UIView __instance)
         {
-            UIScoreboard scoreboard = __instance as UIScoreboard;
-            if (scoreboard == null) return;
+            if (!(__instance is UIScoreboard scoreboard)) return;
             try
             {
                 RinkScoreboardTab.Install(scoreboard);
@@ -927,19 +936,23 @@ namespace PHLPracticeModPack
         }
     }
 
-    [HarmonyPatch(typeof(UIView), "Hide")]
-    [HarmonyAfter(RinkScoreboardTab.StatsTooltipHarmonyId)]
+    [HarmonyPatch(typeof(UIScoreboard), "get_ShouldBeVisible")]
     internal static class RinkScoreboardTabHidePatch
     {
-        private static bool Prefix(UIView __instance)
+        private static bool Prefix(ref bool __result)
         {
-            if (!(__instance is UIScoreboard)) return true;
-            return !RinkScoreboardTab.ShouldBlockHide();
+            if (!RinkScoreboardTab.ShouldBlockHide()) return true;
+            __result = true;
+            return false;
         }
+    }
 
-        private static void Postfix(UIView __instance, bool __runOriginal)
+    [HarmonyPatch(typeof(UIView), "HandleHidden")]
+    internal static class RinkScoreboardTabHiddenPatch
+    {
+        private static void Postfix(UIView __instance)
         {
-            if (!__runOriginal || !(__instance is UIScoreboard)) return;
+            if (!(__instance is UIScoreboard)) return;
             try { RinkScoreboardTab.OnScoreboardHidden(); }
             catch { }
         }
@@ -948,25 +961,26 @@ namespace PHLPracticeModPack
     /// <summary>
     /// Practice servers: Tab toggles the scoreboard on the Rinks pane (press again to close).
     /// </summary>
-    [HarmonyPatch(typeof(UIManager), "OnScoreboardActionStarted")]
+    [HarmonyPatch(typeof(UINavigator), "OnScoreboardActionStarted")]
     internal static class PracticeScoreboardTabTogglePatch
     {
-        private static bool Prefix(UIManager __instance)
+        private static bool Prefix()
         {
             if (!PracticeFlowClient.IsOnPracticeServer) return true;
             if (MultiSheetClientSettings.SkipScoreboardUi) return true;
             try
             {
-                if (GlobalStateManager.UIState.Phase != UIPhase.Playing) return true;
+                GameManager game = PuckSingletons.Get<GameManager>();
+                if (game != null && game.Phase == GamePhase.None) return true;
             }
             catch { return true; }
 
-            RinkScoreboardTab.HandleTabPressed(__instance);
+            RinkScoreboardTab.HandleTabPressed(null);
             return false;
         }
     }
 
-    [HarmonyPatch(typeof(UIManager), "OnScoreboardActionCanceled")]
+    [HarmonyPatch(typeof(UINavigator), "OnScoreboardActionCanceled")]
     internal static class PracticeScoreboardTabCancelPatch
     {
         private static bool Prefix()

@@ -53,7 +53,7 @@ namespace PHLPracticeModPack
                 if (practice != null)
                     return practice;
 
-                return SelectFastestApproaching(observer, p => !IsBehindGoalie(player, p));
+                return SelectFastestApproaching(observer, null, player);
             }
 
             return SelectFastestApproaching(observer, null);
@@ -362,20 +362,28 @@ namespace PHLPracticeModPack
             return false;
         }
 
-        internal static Puck SelectFastestApproaching(Vector3 observerPos, Func<Puck, bool> extraFilter)
+        // One sheet is ~26 m wide. The crease sits near |z| = 40, past a 36 m cut,
+        // so the box has to cover the net or the goalie never sees a puck in the slot.
+        // Centers are 64 m / 128 m apart; 48 m still drops the other five sheets.
+        private const float SheetHalfX = 20f;
+        private const float SheetHalfZ = 48f;
+
+        internal static Puck SelectFastestApproaching(Vector3 observerPos, Func<Puck, bool> extraFilter, Player rejectBehind = null)
         {
-            PuckManager puckManager = PuckManager.Instance;
+            PuckManager puckManager = PuckSingletons.Get<PuckManager>();
             if (puckManager == null)
                 return null;
 
-            var pucks = puckManager.GetPucks(false);
+            var pucks = PuckRegistry.GetPucks(false);
             if (pucks == null || pucks.Count == 0)
                 return null;
+
+            bool haveSheet = TryObserverSheet(observerPos, out float originX, out float originZ);
 
             Puck best = null;
             float bestClosing = float.MinValue;
             Puck fallback = null;
-            float fallbackDist = float.MaxValue;
+            float fallbackSqr = float.MaxValue;
 
             for (int i = 0; i < pucks.Count; i++)
             {
@@ -383,23 +391,33 @@ namespace PHLPracticeModPack
                 if (!IsValidPuck(puck))
                     continue;
 
+                Vector3 puckPos = puck.transform.position;
+                if (haveSheet)
+                {
+                    float lx = puckPos.x - originX;
+                    float lz = puckPos.z - originZ;
+                    if (lx > SheetHalfX || lx < -SheetHalfX || lz > SheetHalfZ || lz < -SheetHalfZ)
+                        continue;
+                }
+
                 if (extraFilter != null && !extraFilter(puck))
                     continue;
-
-                Vector3 puckPos = puck.transform.position;
-                Vector3 toObserver = observerPos - puckPos;
-                float dist = toObserver.magnitude;
-                if (dist < 0.05f)
+                if (rejectBehind != null && IsBehindGoalie(rejectBehind, puck))
                     continue;
 
-                if (dist < fallbackDist)
+                Vector3 toObserver = observerPos - puckPos;
+                float sqr = toObserver.sqrMagnitude;
+                if (sqr < 0.0025f)
+                    continue;
+
+                if (sqr < fallbackSqr)
                 {
-                    fallbackDist = dist;
+                    fallbackSqr = sqr;
                     fallback = puck;
                 }
 
                 Vector3 vel = puck.Rigidbody != null ? puck.Rigidbody.linearVelocity : Vector3.zero;
-                float closing = Vector3.Dot(vel, toObserver / dist);
+                float closing = Vector3.Dot(vel, toObserver / Mathf.Sqrt(sqr));
                 if (closing <= MinClosingSpeed)
                     continue;
 
@@ -413,6 +431,24 @@ namespace PHLPracticeModPack
             return best != null ? best : fallback;
         }
 
+        private static bool TryObserverSheet(Vector3 observerPos, out float originX, out float originZ)
+        {
+            originX = 0f;
+            originZ = 0f;
+            MultiRinkConfig cfg = MultiRinkConfig.Current;
+            if (cfg?.Rinks == null || cfg.Rinks.Count == 0)
+                return false;
+
+            int idx = RinkLocator.NearestRink(cfg, observerPos);
+            if (idx < 0 || idx >= cfg.Rinks.Count || cfg.Rinks[idx] == null)
+                return false;
+
+            Vector3 origin = cfg.Rinks[idx].Origin;
+            originX = origin.x;
+            originZ = origin.z;
+            return true;
+        }
+
         private static bool IsValidPuck(Puck puck)
         {
             if (puck == null || puck.gameObject == null || puck.transform == null)
@@ -420,7 +456,7 @@ namespace PHLPracticeModPack
 
             try
             {
-                if (puck.IsReplay != null && puck.IsReplay.Value)
+                if (puck.IsReplay)
                     return false;
             }
             catch

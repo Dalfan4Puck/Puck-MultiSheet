@@ -138,7 +138,8 @@ namespace PHLPracticeModPack
                 || mode == RinkStripMode.StretchPassing
                 || mode == RinkStripMode.PointPassing
                 || mode == RinkStripMode.LowCyclePassing
-                || mode == RinkStripMode.PuckChasers;
+                || mode == RinkStripMode.PuckChasers
+                || mode == RinkStripMode.ComputerGoalies;
         }
 
         /// <summary>Remove every puck on a sheet before practice modes start (no keep-closest).</summary>
@@ -154,7 +155,7 @@ namespace PHLPracticeModPack
 
             try
             {
-                PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+                PuckManager pm = PuckSingletons.Get<PuckManager>();
 
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -179,8 +180,8 @@ namespace PHLPracticeModPack
 
             if (pm != null)
             {
-                List<Puck> managed = null;
-                try { managed = pm.GetPucks(true); }
+                IReadOnlyList<Puck> managed = null;
+                try { managed = PuckRegistry.GetPucks(true); }
                 catch { }
 
                 if (managed != null)
@@ -228,7 +229,7 @@ namespace PHLPracticeModPack
 
             if (pm != null)
             {
-                try { pm.Server_DespawnPuck(puck); }
+                try { PuckApiCompat.DespawnPuck(puck); }
                 catch { }
             }
 
@@ -528,7 +529,7 @@ namespace PHLPracticeModPack
         {
             get
             {
-                try { return NetworkBehaviourSingleton<GameManager>.Instance; }
+                try { return PuckSingletons.Get<GameManager>(); }
                 catch { return null; }
             }
         }
@@ -1641,16 +1642,16 @@ namespace PHLPracticeModPack
 
             try
             {
-                PlayerManager pm = MonoBehaviourSingleton<PlayerManager>.Instance;
+                PlayerManager pm = PuckSingletons.Get<PlayerManager>();
                 if (pm == null) return null;
 
                 Player best = null;
                 float bestDist = float.MaxValue;
                 Vector3 center = slot.Origin;
 
-                foreach (Player player in pm.GetPlayers())
+                foreach (Player player in PlayerRegistry.GetPlayers())
                 {
-                    if (player == null || player.IsReplay.Value) continue;
+                    if (player == null || player.IsReplay) continue;
                     if (player.Role == PlayerRole.Goalie) continue;
                     if (player.PlayerBody == null) continue;
                     if (FakePlayerDetector.IsMaxPracticeFakePlayer(player)) continue;

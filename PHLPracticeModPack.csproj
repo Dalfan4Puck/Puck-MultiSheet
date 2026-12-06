@@ -41,12 +41,14 @@
     <Compile Include="TrlPracticeSmoothnessOverride.cs" />
     <Compile Include="LocalBodyShadowFix.cs" />
     <Compile Include="CptSpawnCompat.cs" />
-    <Compile Include="CtuArenaMultiRinkCompat.cs" />
-    <Compile Include="RSpawnPuckDebounce.cs" />
     <Compile Include="ArenaRenderCatalog.cs" />
     <Compile Include="CloneDiagnostics.cs" />
     <Compile Include="CloneVisualProxy.cs" />
+    <Compile Include="CloneProxyLightmapMaterials.cs" />
+    <Compile Include="CloneDrawSharpness.cs" />
+    <Compile Include="CtuArenaMultiRinkCompat.cs" />
     <Compile Include="MultiRinkPuckSpawner.cs" />
+    <Compile Include="PuckApiCompat.cs" />
     <Compile Include="PracticePuckSpawn.cs" />
     <Compile Include="StockPuckHider.cs" />
     <Compile Include="EmptyPucksCommand.cs" />
@@ -64,6 +66,7 @@
     <Compile Include="StretchPassPractice.cs" />
     <Compile Include="RinkStripMode.cs" />
     <Compile Include="PuckChasersMode.cs" />
+    <Compile Include="ComputerGoaliesMode.cs" />
     <Compile Include="RinkStripVoteProgress.cs" />
     <Compile Include="RinkStripVote.cs" />
     <Compile Include="RinkStripVoteCastVotePatch.cs" />
@@ -101,7 +104,6 @@
     <Compile Include="$(PuckLargeLevelDir)\CL_ChunkSyncServer.cs" Link="LargeLevel\CL_ChunkSyncServer.cs" />
     <Compile Include="$(PuckLargeLevelDir)\CL_NetworkBoundsPatch.cs" Link="LargeLevel\CL_NetworkBoundsPatch.cs" />
     <Compile Include="$(PuckLargeLevelDir)\CL_LevelEnvironment.cs" Link="LargeLevel\CL_LevelEnvironment.cs" />
-    <Compile Include="$(PuckLargeLevelDir)\PuckSpawnSync.cs" Link="LargeLevel\PuckSpawnSync.cs" />
   </ItemGroup>
 
   <!-- FlamiePrac training hive / passers / slidables / MaxPractice AI goalie (hosted by MultiSheet). -->
@@ -183,7 +185,19 @@
 
   <ItemGroup>
     <Reference Include="Puck">
-      <HintPath>..\libs\Puck.dll</HintPath>
+      <HintPath>$(GameManaged)\Puck.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Puck.Core">
+      <HintPath>$(GameManaged)\Puck.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Puck.UI">
+      <HintPath>$(GameManaged)\Puck.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Puck.SocketIO">
+      <HintPath>$(GameManaged)\Puck.SocketIO.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="0Harmony">

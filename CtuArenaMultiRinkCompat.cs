@@ -37,13 +37,25 @@ namespace PHLPracticeModPack
         private static float _lastNotifyUnscaledTime = -999f;
         private static bool _typesResolved;
         private static bool _loggedInstall;
+        private static bool _applyingArenaFromConfig;
 
         [ThreadStatic] private static Transform _goalCenterRoot;
 
         internal static bool IsActive()
         {
+            // Local multi_rink.json defaults to 6 sheets. That must not hijack CTU
+            // on a normal server. Only a dedicated host, a listen host, or a client
+            // that has actually received this server's rink layout may replace CTU.
+            if (!IsThisServerMultiSheet()) return false;
+
             MultiRinkConfig cfg = MultiRinkConfig.Current;
             return cfg != null && cfg.EnableMultiRink && cfg.Rinks != null && cfg.Rinks.Count > 1;
+        }
+
+        private static bool IsThisServerMultiSheet()
+        {
+            if (ModRuntimeContext.IsDedicatedGameServer) return true;
+            return PracticeFlowClient.IsOnPracticeServer;
         }
 
         internal static Vector3 ResolveScaleCenter(Vector3 worldPosition)
@@ -145,29 +157,78 @@ namespace PHLPracticeModPack
 
             CacheCloneRoots();
             ModPatchInstaller.TryInstallDeferredCtuCompat(null);
-            if (!EnsureTypes()) return;
+            // Pre-Aug 11 (8ea79d0) never remeshed CTU frames. ForceReapply / ApplyAllGoals
+            // across 6 rinks wedges dedicated boot and client join (black screen / hitch).
+            // Identity-scale sheets keep the vanilla Instantiate meshes. If CTU already
+            // stamped rink-1 world verts onto clones, copy rink-1's local mesh back (cheap).
+            if (!ModRuntimeContext.IsDedicatedGameServer)
+                RestoreCloneGoalFrameMeshes();
+        }
 
-            try
+        /// <summary>
+        /// Point clone Goal Frame filters at rink 1's local mesh. Same shape, new world pose
+        /// from the clone transform — no vertex bake.
+        /// </summary>
+        private static void RestoreCloneGoalFrameMeshes()
+        {
+            Mesh blue = FindTemplateGoalFrameMesh("Goal Blue");
+            Mesh red = FindTemplateGoalFrameMesh("Goal Red");
+            if (blue == null && red == null) return;
+
+            RestoreCloneGoalFramesUnder(_cachedClientCloneRoot, blue, red);
+            RestoreCloneGoalFramesUnder(_cachedServerCloneRoot, blue, red);
+        }
+
+        private static Mesh FindTemplateGoalFrameMesh(string goalRootName)
+        {
+            GameObject root = GameObject.Find(goalRootName);
+            if (root == null) return null;
+            Transform frame = FindNamedChild(root.transform, "Goal Frame");
+            MeshFilter filter = frame != null ? frame.GetComponent<MeshFilter>() : null;
+            return filter != null ? filter.sharedMesh : null;
+        }
+
+        private static void RestoreCloneGoalFramesUnder(Transform cloneRoot, Mesh blue, Mesh red)
+        {
+            if (cloneRoot == null) return;
+            for (int i = 0; i < cloneRoot.childCount; i++)
             {
-                _resetGoalBaselines?.Invoke(null, null);
-                _markGoalBaselinesReady?.Invoke(null, null);
+                Transform child = cloneRoot.GetChild(i);
+                if (child == null) continue;
+                Mesh source = null;
+                if (child.name.IndexOf("Goal Blue", StringComparison.OrdinalIgnoreCase) >= 0)
+                    source = blue;
+                else if (child.name.IndexOf("Goal Red", StringComparison.OrdinalIgnoreCase) >= 0)
+                    source = red;
+                if (source == null) continue;
 
-                MethodInfo resetFrameCache = AccessTools.Method(
-                    AccessTools.TypeByName(GoalFrameBundledMeshTypeName), "ResetCache");
-                resetFrameCache?.Invoke(null, null);
+                Transform frame = FindNamedChild(child, "Goal Frame");
+                MeshFilter filter = frame != null ? frame.GetComponent<MeshFilter>() : null;
+                if (filter != null && filter.sharedMesh != source)
+                    filter.sharedMesh = source;
 
-                MethodInfo force = AccessTools.Method(_arenaSyncType, "ForceReapplyCurrentScale");
-                bool arenaApplied = force != null && force.Invoke(null, null) is bool applied && applied;
-
-                if (arenaApplied)
+                if (frame == null) continue;
+                MeshCollider collider = frame.GetComponent<MeshCollider>();
+                if (collider != null)
                 {
-                    PracticeLog.Info("[PHLPractice] CTU arena/goals re-applied after multi-rink layout.");
+                    collider.enabled = true;
+                    if (source != null && collider.sharedMesh != source)
+                        collider.sharedMesh = source;
                 }
             }
-            catch (Exception ex)
+        }
+
+        private static Transform FindNamedChild(Transform root, string name)
+        {
+            if (root == null) return null;
+            if (string.Equals(root.name, name, StringComparison.Ordinal))
+                return root;
+            for (int i = 0; i < root.childCount; i++)
             {
-                PracticeLog.Info("[PHLPractice] CTU arena re-apply skipped: " + ex.Message);
+                Transform hit = FindNamedChild(root.GetChild(i), name);
+                if (hit != null) return hit;
             }
+            return null;
         }
 
         private static bool EnsureTypes()
@@ -196,7 +257,7 @@ namespace PHLPracticeModPack
             if (!_loggedInstall)
             {
                 _loggedInstall = true;
-                PracticeLog.Info("[PHLPractice] CTU multi-rink arena compat active.");
+                Debug.Log("[PHLPractice] CTU multi-rink arena compat active.");
             }
 
             return _getOrCaptureWorld != null && _applyScaledLocalScale != null && _isIdentityScale != null;
@@ -364,16 +425,187 @@ namespace PHLPracticeModPack
             }
         }
 
+        internal static bool IsUnderMultiRinkCloneRoot(Transform t)
+        {
+            while (t != null)
+            {
+                string name = t.name;
+                if (name != null && name.StartsWith("PHL_VanillaMultiRink_", StringComparison.Ordinal))
+                    return true;
+                t = t.parent;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// CTU's bundled frame is rink-1 world space. After it bakes the real nets, copy
+        /// those local meshes onto each clone and freeze the cloth so it cannot pull the
+        /// net back to rink 1. A world-space mesh (center far from the renderer) is left
+        /// alone until the template bake is actually local.
+        /// </summary>
+        private static void RepairCloneGoalVisuals(Goal templateGoal)
+        {
+            Transform templateRoot = FindGoalAssembly(templateGoal.transform);
+            if (templateRoot == null) return;
+
+            CacheCloneRoots();
+            RepairCloneGoalsUnder(_cachedClientCloneRoot, templateRoot);
+        }
+
+        private static Transform FindGoalAssembly(Transform start)
+        {
+            Transform best = null;
+            for (Transform t = start; t != null; t = t.parent)
+            {
+                string name = t.name;
+                if (name != null &&
+                    (name.StartsWith("Goal Blue", StringComparison.Ordinal) ||
+                     name.StartsWith("Goal Red", StringComparison.Ordinal)))
+                    best = t;
+            }
+            return best;
+        }
+
+        private static void RepairCloneGoalsUnder(Transform cloneRoot, Transform templateRoot)
+        {
+            if (cloneRoot == null || templateRoot == null) return;
+            bool red = templateRoot.name.StartsWith("Goal Red", StringComparison.Ordinal);
+            string key = red ? "Goal Red" : "Goal Blue";
+            for (int i = 0; i < cloneRoot.childCount; i++)
+            {
+                Transform child = cloneRoot.GetChild(i);
+                if (child == null || child.name.IndexOf(key, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+                CopyGoalFrame(templateRoot, child);
+                CopyGoalNets(templateRoot, child);
+            }
+        }
+
+        private static void CopyGoalFrame(Transform templateRoot, Transform cloneRoot)
+        {
+            Transform src = FindNamedChild(templateRoot, "Goal Frame");
+            Transform dst = FindNamedChild(cloneRoot, "Goal Frame");
+            if (src == null || dst == null) return;
+
+            MeshFilter srcFilter = src.GetComponent<MeshFilter>();
+            MeshFilter dstFilter = dst.GetComponent<MeshFilter>();
+            if (srcFilter == null || dstFilter == null || srcFilter.sharedMesh == null) return;
+            if (srcFilter.sharedMesh.bounds.center.sqrMagnitude > 200f) return;
+
+            dstFilter.sharedMesh = srcFilter.sharedMesh;
+            MeshRenderer srcRenderer = src.GetComponent<MeshRenderer>();
+            MeshRenderer dstRenderer = dst.GetComponent<MeshRenderer>();
+            if (dstRenderer == null) return;
+            dstRenderer.enabled = true;
+            if (srcRenderer != null)
+                dstRenderer.sharedMaterials = srcRenderer.sharedMaterials;
+        }
+
+        private static void CopyGoalNets(Transform templateRoot, Transform cloneRoot)
+        {
+            var sourceByPath = new Dictionary<string, Renderer>(StringComparer.OrdinalIgnoreCase);
+            Renderer[] sources = templateRoot.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < sources.Length; i++)
+            {
+                Renderer r = sources[i];
+                if (r == null || !IsNetRenderer(r)) continue;
+                string path = RelativePath(templateRoot, r.transform);
+                if (!string.IsNullOrEmpty(path))
+                    sourceByPath[path] = r;
+            }
+
+            Renderer[] clones = cloneRoot.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < clones.Length; i++)
+            {
+                Renderer clone = clones[i];
+                if (clone == null || !IsNetRenderer(clone)) continue;
+                string path = RelativePath(cloneRoot, clone.transform);
+                if (string.IsNullOrEmpty(path) || !sourceByPath.TryGetValue(path, out Renderer source))
+                    continue;
+                ApplyCloneNet(source, clone);
+            }
+        }
+
+        private static bool IsNetRenderer(Renderer renderer)
+        {
+            if (renderer is SkinnedMeshRenderer) return true;
+            string name = renderer.gameObject.name;
+            return name != null && name.IndexOf("Net", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static void ApplyCloneNet(Renderer source, Renderer clone)
+        {
+            clone.enabled = true;
+            clone.sharedMaterials = source.sharedMaterials;
+
+            SkinnedMeshRenderer sourceSkin = source as SkinnedMeshRenderer;
+            SkinnedMeshRenderer cloneSkin = clone as SkinnedMeshRenderer;
+            if (sourceSkin != null && cloneSkin != null)
+            {
+                cloneSkin.updateWhenOffscreen = true;
+                cloneSkin.localBounds = new Bounds(Vector3.zero, new Vector3(8f, 6f, 6f));
+                if (sourceSkin.sharedMesh != null && sourceSkin.sharedMesh.bounds.center.sqrMagnitude < 200f)
+                    cloneSkin.sharedMesh = sourceSkin.sharedMesh;
+            }
+            else
+            {
+                MeshFilter sourceFilter = source.GetComponent<MeshFilter>();
+                MeshFilter cloneFilter = clone.GetComponent<MeshFilter>();
+                if (sourceFilter != null && cloneFilter != null && sourceFilter.sharedMesh != null &&
+                    sourceFilter.sharedMesh.bounds.center.sqrMagnitude < 200f)
+                    cloneFilter.sharedMesh = sourceFilter.sharedMesh;
+            }
+
+            // Cloth is in a module this project does not reference. Freeze it by name
+            // so a cloned net cannot keep simulating at rink 1's particle positions.
+            Component[] components = clone.GetComponents<Component>();
+            for (int i = 0; i < components.Length; i++)
+            {
+                Behaviour behaviour = components[i] as Behaviour;
+                if (behaviour != null && behaviour.GetType().Name == "Cloth")
+                    behaviour.enabled = false;
+            }
+        }
+
+        private static string RelativePath(Transform root, Transform node)
+        {
+            if (root == null || node == null) return null;
+            var parts = new List<string>(8);
+            for (Transform t = node; t != null && t != root; t = t.parent)
+                parts.Add(t.name);
+            if (node != root && (parts.Count == 0 || node.parent == null))
+                return null;
+            parts.Reverse();
+            return string.Join("/", parts);
+        }
+
         [HarmonyPatch]
         private static class GoalApplyFromConfigPatch
         {
             static MethodBase TargetMethod() =>
                 AccessTools.Method(_goalNetVisualSyncType ?? AccessTools.TypeByName(GoalNetVisualSyncTypeName), "ApplyFromConfig");
 
-            static void Prefix(Goal goal)
+            // Return false = skip CTU. Clone Instantiates already sit at source+offset.
+            // ApplyFromConfig rebakes the frame from rink-1 world vertices, so the posts
+            // and net draw back on rink 1. This must not wait on the MOTD payload —
+            // that arrives after the first bake, which is why rinks 2–6 lost their nets.
+            static bool Prefix(Goal goal)
             {
-                if (!IsActive() || goal == null || _getGoalAssemblyRoot == null) return;
-                _goalCenterRoot = _getGoalAssemblyRoot.Invoke(null, new object[] { goal }) as Transform;
+                if (goal != null && IsUnderMultiRinkCloneRoot(goal.transform))
+                    return false;
+
+                if (!IsActive() || goal == null) return true;
+
+                if (_getGoalAssemblyRoot != null)
+                    _goalCenterRoot = _getGoalAssemblyRoot.Invoke(null, new object[] { goal }) as Transform;
+                return true;
+            }
+
+            static void Postfix(Goal goal)
+            {
+                if (goal == null || IsUnderMultiRinkCloneRoot(goal.transform)) return;
+                if (ModRuntimeContext.IsDedicatedGameServer) return;
+                RepairCloneGoalVisuals(goal);
             }
 
             static void Finalizer()
@@ -436,7 +668,12 @@ namespace PHLPracticeModPack
             static void Postfix(bool __result)
             {
                 if (!__result || !IsActive() || _applyAllGoals == null || !EnsureTypes()) return;
-                _applyAllGoals.Invoke(null, null);
+                if (_applyingArenaFromConfig) return;
+                // Same wedge as Notify: do not remesh all goals when arena scale is identity.
+                if (IsIdentityScale(GetEffectiveArenaScale())) return;
+                _applyingArenaFromConfig = true;
+                try { _applyAllGoals.Invoke(null, null); }
+                finally { _applyingArenaFromConfig = false; }
             }
         }
 
@@ -511,7 +748,11 @@ namespace PHLPracticeModPack
         }
 
         /// <summary>
-        /// CTU goal-frame JSON is authored in rink-1 world space; without an offset every clone draws on rink 1.
+        /// CTU's bundled frame is authored in rink-1 world space. Applying it to a clone
+        /// InverseTransformPoint's those verts through the clone transform, so posts draw
+        /// back on rink 1. Pre-Aug 11 Instantiates already have a correct local mesh —
+        /// at identity arena scale keep that mesh and skip CTU. Non-identity still bakes
+        /// an offset template.
         /// </summary>
         [HarmonyPatch]
         private static class GoalFrameBundledMeshPatch
@@ -521,13 +762,28 @@ namespace PHLPracticeModPack
 
             static bool Prefix(Transform goalFrame, bool mirrorForRedGoal, ref Mesh __result)
             {
-                if (!IsActive() || goalFrame == null) return true;
+                if (goalFrame == null) return true;
+                bool clone = IsUnderMultiRinkCloneRoot(goalFrame);
+                if (!clone && !IsActive()) return true;
 
                 Vector3 rinkOffset = GetRinkWorldOffset(goalFrame.position);
                 if (rinkOffset.sqrMagnitude < 0.0001f) return true;
 
-                __result = TryBuildOffsetGoalFrameMesh(goalFrame, mirrorForRedGoal, rinkOffset);
-                return __result == null;
+                // Offset clones must not keep the static-batch mesh or a rink-1 inverse
+                // bake — both draw the posts on sheet 1.
+                if (clone || !IsIdentityScale(GetEffectiveArenaScale()))
+                {
+                    __result = TryBuildOffsetGoalFrameMesh(goalFrame, mirrorForRedGoal, rinkOffset);
+                    return __result == null;
+                }
+
+                MeshFilter filter = goalFrame.GetComponent<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null)
+                {
+                    __result = filter.sharedMesh;
+                    return false;
+                }
+                return true;
             }
         }
     }

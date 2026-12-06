@@ -108,12 +108,12 @@ namespace PHLPracticeModPack
             pucks.Sort((a, b) => CenterDistanceSqr(a).CompareTo(CenterDistanceSqr(b)));
             List<Puck> keep = pucks.GetRange(0, PucksPerRink);
 
-            PuckManager manager = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager manager = PuckSingletons.Get<PuckManager>();
             for (int i = PucksPerRink; i < pucks.Count; i++)
             {
                 Puck extra = pucks[i];
                 if (extra == null || manager == null) continue;
-                try { manager.Server_DespawnPuck(extra); }
+                try { PuckApiCompat.DespawnPuck(extra); }
                 catch (Exception e)
                 {
                     Debug.LogWarning("[PHLPractice] Puck trim: despawn failed: " + e.Message);
@@ -135,7 +135,7 @@ namespace PHLPracticeModPack
 
         private void Mirror(List<Puck> rink1Pucks)
         {
-            PuckManager manager = MonoBehaviourSingleton<PuckManager>.Instance;
+            PuckManager manager = PuckSingletons.Get<PuckManager>();
             if (manager == null)
             {
                 Debug.LogWarning("[PHLPractice] Puck mirror: PuckManager not found.");
@@ -189,7 +189,7 @@ namespace PHLPracticeModPack
                 Debug.LogWarning("[PHLPractice] Puck mirror: 3-param spawn failed: " + e.Message);
             }
 
-            return manager.Server_SpawnPuck(position, rotation);
+            return PuckApiCompat.SpawnPuck(position, rotation);
         }
     }
 }

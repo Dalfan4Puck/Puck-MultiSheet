@@ -67,7 +67,6 @@ namespace PHLPracticeModPack
             MultiRinkService.Reset();
             PracticeGoalieSpawn.Reset();
             CptSpawnCompat.Reset();
-            RSpawnPuckDebounce.Reset();
         }
 
         private static void StopFlamieSession()
@@ -106,6 +105,7 @@ namespace PHLPracticeModPack
             try
             {
                 PuckChasersMode.StopAll();
+                ComputerGoaliesMode.StopAll();
             }
             catch { }
 

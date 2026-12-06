@@ -87,7 +87,7 @@ namespace PHLPracticeModPack
                 {
                     entry.MeshName = mf.sharedMesh.name;
                     entry.MeshVertexCount = mf.sharedMesh.vertexCount;
-                    entry.MeshInstanceId = mf.sharedMesh.GetInstanceID();
+                    entry.MeshInstanceId = mf.sharedMesh.GetEntityId().GetHashCode();
                     entry.SharedMeshNull = false;
                 }
                 else

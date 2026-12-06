@@ -37,7 +37,7 @@ namespace PHLPracticeModPack
             GoalieAIManager.Tick();
             SkaterAIManager.Tick();
 
-            var gm = NetworkBehaviourSingleton<GameManager>.Instance;
+            var gm = PuckSingletons.Get<GameManager>();
             if (gm != null)
             {
                 GoalieAIManager.NotifyPhase(gm.Phase);
@@ -82,7 +82,7 @@ namespace PHLPracticeModPack
         {
             try
             {
-                PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+                PuckManager pm = PuckSingletons.Get<PuckManager>();
                 if (pm == null) return;
 
                 Vector3 pos = new Vector3(
@@ -102,7 +102,7 @@ namespace PHLPracticeModPack
                 catch { }
 
                 if (puck == null)
-                    puck = pm.Server_SpawnPuck(pos, Quaternion.identity);
+                    puck = PuckApiCompat.SpawnPuck(pos, Quaternion.identity);
 
                 PracticeLog.Info("[PuckChasers] Center-ice puck spawned: " + (puck != null));
             }
@@ -175,11 +175,11 @@ namespace PHLPracticeModPack
             if (!IsActive) return;
             try
             {
-                PuckManager pm = MonoBehaviourSingleton<PuckManager>.Instance;
+                PuckManager pm = PuckSingletons.Get<PuckManager>();
                 if (pm == null) return;
 
-                List<Puck> all = null;
-                try { all = pm.GetPucks(false); } catch { }
+                IReadOnlyList<Puck> all = null;
+                try { all = PuckRegistry.GetPucks(false); } catch { }
                 if (all == null) return;
 
                 for (int i = 0; i < all.Count; i++)
@@ -190,7 +190,7 @@ namespace PHLPracticeModPack
                     try
                     {
                         CustomLevelPlugin.ProtectedPucks.Remove(puck);
-                        pm.Server_DespawnPuck(puck);
+                        PuckApiCompat.DespawnPuck(puck);
                     }
                     catch { }
                 }

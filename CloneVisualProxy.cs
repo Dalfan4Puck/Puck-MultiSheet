@@ -14,8 +14,13 @@ namespace PHLPracticeModPack
     /// batched vertices are baked in world space, so a pure translation matrix places
     /// geometry exactly at the clone offset.
     ///
-    /// Lighting: flat SH ambient via <see cref="AmbientProbeBlock"/> plus per-rink
-    /// fill lights from <see cref="VanillaRinkCloner"/>.
+    /// Lighting: rink-1 lightmap atlas/ST via <see cref="CloneProxyLightmapMaterials"/>
+    /// (required — bare LIGHTMAP_ON materials look soft/muddy on offset sheets), with
+    /// ambient SH fallback + per-rink fill lights from <see cref="VanillaRinkCloner"/>.
+    /// Clone MeshRenderers for combined ice are disabled (they would draw the whole
+    /// batch at the origin). Graphics.DrawMesh does not feed Unity texture streaming,
+    /// so rink-1's distant screen size would keep ice/lightmap mips low — that is the
+    /// rinks 2–6 "blur", not scene fog. Pin mip 0 on those textures while proxies exist.
     ///
     /// Perf: draws are bucketed per rink; just-my-rink submits only the active bucket;
     /// rink 1 (primary) never has proxy entries and early-outs; no-focus does not fall
@@ -31,6 +36,9 @@ namespace PHLPracticeModPack
             public int SubMesh;
             public Matrix4x4 Matrix;
             public Material Resolved;
+            public Material DrawMaterial;
+            public MaterialPropertyBlock PropertyBlock;
+            public bool HasLightmap;
             public float OriginX;
             public float OriginZ;
         }
@@ -78,6 +86,7 @@ namespace PHLPracticeModPack
         private bool _lastLightShowAll;
         private int _lastSubmitted;
         private int _lastMirrorOn;
+        private Vector3 _lastArenaScale = Vector3.one;
 
         private const float MirrorCullSeconds = 0.25f;
 
@@ -103,7 +112,53 @@ namespace PHLPracticeModPack
             _instance._mirrors.Clear();
             _instance._lastSubmitted = 0;
             _instance._lastMirrorOn = 0;
+            _instance._lastArenaScale = Vector3.one;
+            CloneProxyLightmapMaterials.Clear();
+            CloneDrawSharpness.Restore();
             RinkRenderFocus.Clear();
+        }
+
+        /// <summary>
+        /// Rebuild GPU draw matrices when CTU arena scale changes (including unbind back to 1.0).
+        /// Static-batch verts live in rink-1 world space; scale about primary origin, then place at clone offset.
+        /// </summary>
+        internal static void ApplyArenaScale(Vector3 scale)
+        {
+            if (_instance == null || _instance._buckets.Count == 0) return;
+
+            _instance._lastArenaScale = scale;
+            MultiRinkConfig cfg = MultiRinkConfig.Current;
+            Vector3 primaryOrigin = cfg?.Rinks != null && cfg.Rinks.Count > 0 && cfg.Rinks[0] != null
+                ? cfg.Rinks[0].Origin
+                : Vector3.zero;
+
+            bool identity = Mathf.Approximately(scale.x, 1f)
+                && Mathf.Approximately(scale.y, 1f)
+                && Mathf.Approximately(scale.z, 1f);
+
+            foreach (var kv in _instance._buckets)
+            {
+                List<DrawEntry> list = kv.Value;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    DrawEntry e = list[i];
+                    Vector3 worldOffset = new Vector3(e.OriginX, 0f, e.OriginZ);
+                    e.Matrix = BuildCloneDrawMatrix(primaryOrigin, worldOffset, scale, identity);
+                    list[i] = e;
+                }
+            }
+        }
+
+        private static Matrix4x4 BuildCloneDrawMatrix(
+            Vector3 primaryOrigin, Vector3 worldOffset, Vector3 scale, bool identity)
+        {
+            if (identity)
+                return Matrix4x4.Translate(worldOffset);
+
+            Vector3 rinkOrigin = primaryOrigin + worldOffset;
+            return Matrix4x4.Translate(rinkOrigin)
+                * Matrix4x4.Scale(scale)
+                * Matrix4x4.Translate(-primaryOrigin);
         }
 
         internal static void RefreshMaterials()
@@ -115,6 +170,8 @@ namespace PHLPracticeModPack
         internal static void DestroyInstance()
         {
             RemoveRenderHook();
+            CloneProxyLightmapMaterials.Clear();
+            CloneDrawSharpness.Restore();
             if (_instance == null) return;
             Destroy(_instance.gameObject);
             _instance = null;
@@ -219,10 +276,18 @@ namespace PHLPracticeModPack
 
         private static void OnBeginCameraRendering(ScriptableRenderContext context, Camera camera)
         {
-            if (_instance == null || camera == null) return;
-            if (!RinkPreview.IsPreviewCamera(camera)) return;
-            if (!RinkPreview.TryGetPreviewOrigin(camera, out float ox, out float oz)) return;
-            _instance.DrawBucketForOrigin(camera, ox, oz);
+            if (_instance == null || camera == null || !camera.isActiveAndEnabled) return;
+
+            if (RinkPreview.IsPreviewCamera(camera))
+            {
+                if (RinkPreview.TryGetPreviewOrigin(camera, out float ox, out float oz))
+                    _instance.DrawBucketForOrigin(camera, ox, oz);
+                return;
+            }
+
+            // RT / offscreen cameras are not gameplay (MOTD capture uses the preview path).
+            if (camera.targetTexture != null) return;
+            _instance.SubmitGameplay(camera);
         }
 
         private static void ResolveMaterial(ref DrawEntry entry)
@@ -233,12 +298,32 @@ namespace PHLPracticeModPack
             {
                 Material m = entry.Source.sharedMaterial;
                 if (m != null) entry.Resolved = m;
-                return;
+            }
+            else
+            {
+                Material[] mats = entry.Source.sharedMaterials;
+                if (mats != null && entry.Slot < mats.Length && mats[entry.Slot] != null)
+                    entry.Resolved = mats[entry.Slot];
             }
 
-            Material[] mats = entry.Source.sharedMaterials;
-            if (mats != null && entry.Slot < mats.Length && mats[entry.Slot] != null)
-                entry.Resolved = mats[entry.Slot];
+            if (entry.Resolved == null) return;
+
+            if (CloneProxyLightmapMaterials.TryResolve(
+                    entry.Source, entry.Resolved, out Material lmMat, out MaterialPropertyBlock lmBlock))
+            {
+                entry.HasLightmap = true;
+                entry.DrawMaterial = lmMat;
+                entry.PropertyBlock = lmBlock;
+            }
+            else
+            {
+                entry.HasLightmap = false;
+                entry.DrawMaterial = CloneProxyLightmapMaterials.GetAmbientOnlyMaterial(entry.Resolved);
+                entry.PropertyBlock = AmbientProbeBlock.Get();
+            }
+
+            CloneProxyLightmapMaterials.PinMaterialTextures(entry.Resolved);
+            CloneProxyLightmapMaterials.PinMaterialTextures(entry.DrawMaterial);
         }
 
         private void LateUpdate()
@@ -263,21 +348,32 @@ namespace PHLPracticeModPack
             }
 
             if (_buckets.Count == 0) return;
+            CloneDrawSharpness.Tick(RinkRenderFocus.FindGameplayCamera());
+        }
 
+        /// <summary>Queue DrawMesh for this camera during the render loop (not LateUpdate).</summary>
+        private void SubmitGameplay(Camera camera)
+        {
+            if (camera == null || _buckets.Count == 0) return;
+
+            _lastSubmitted = 0;
+            CloneDrawSharpness.Tick(camera);
+
+            bool renderAll = RinkRenderFocus.RenderAll;
             if (renderAll)
             {
-                DrawAllBuckets(RinkRenderFocus.FindGameplayCamera());
+                DrawAllBuckets(camera);
                 return;
             }
 
             // No body and no last focus: submit nothing (never fall back to all sheets).
-            if (!focused) return;
+            if (!RinkRenderFocus.TryGetGameplayFocus(out float fx, out float fz)) return;
 
             // Proxy entries only exist for offset clones — rink 1 uses vanilla geometry.
             if (RinkRenderFocus.IsPrimaryOrigin(fx, fz))
                 return;
 
-            DrawBucketForOrigin(RinkRenderFocus.FindGameplayCamera(), fx, fz);
+            DrawBucketForOrigin(camera, fx, fz);
         }
 
         private void MaybeCullMirrors()
@@ -354,13 +450,16 @@ namespace PHLPracticeModPack
         {
             if (list == null || list.Count == 0) return;
 
-            MaterialPropertyBlock block = AmbientProbeBlock.Get();
             for (int i = 0; i < list.Count; i++)
             {
                 DrawEntry e = list[i];
-                if (e.Mesh == null || e.Resolved == null) continue;
+                if (e.Mesh == null) continue;
+                Material mat = e.DrawMaterial != null ? e.DrawMaterial : e.Resolved;
+                if (mat == null) continue;
+
+                int layer = e.Source != null ? e.Source.gameObject.layer : 0;
                 Graphics.DrawMesh(
-                    e.Mesh, e.Matrix, e.Resolved, 0, camera, e.SubMesh, block,
+                    e.Mesh, e.Matrix, mat, layer, camera, e.SubMesh, e.PropertyBlock,
                     ShadowCastingMode.Off, false, null, LightProbeUsage.Off, null);
                 _lastSubmitted++;
             }

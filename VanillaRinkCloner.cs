@@ -120,6 +120,7 @@ namespace PHLPracticeModPack
 
             Transform levelRoot = level.transform;
             CacheIceSurfaceY(levelRoot);
+            ModPatchInstaller.TryInstallDeferredCtuCompat(null);
 
             string[] templates = cfg?.CloneTemplates != null && cfg.CloneTemplates.Count > 0
                 ? cfg.CloneTemplates.ToArray()
@@ -288,6 +289,9 @@ namespace PHLPracticeModPack
             clone.name = name;
             clone.SetActive(true);
 
+            if (IsGoalTemplate(templatePath))
+                RestoreOffsetGoalPhysics(source, clone, offset);
+
             TrlReskinBridge.TagClone(clone, templatePath);
 
             // Two full hierarchy walks purely to fill a log line — the concatenation and
@@ -331,10 +335,99 @@ namespace PHLPracticeModPack
             return nm != null && nm.IsServer;
         }
 
+        private static bool IsGoalTemplate(string templatePath)
+        {
+            return string.Equals(templatePath, "Goal Blue", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(templatePath, "Goal Red", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool IsGoalClone(GameObject clone)
+        {
+            if (clone == null) return false;
+            string name = clone.name;
+            return name.StartsWith("Goal Blue", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Goal Red", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// CTU GoalController.Awake runs inside Instantiate and can yaw/scale clone nets
+        /// toward world origin before Harmony is ready. Snap pose back to source+offset
+        /// and copy MeshCollider meshes so posts live on this sheet.
+        /// </summary>
+        private static void RestoreOffsetGoalPhysics(GameObject source, GameObject clone, Vector3 offset)
+        {
+            if (source == null || clone == null) return;
+
+            clone.transform.SetPositionAndRotation(
+                source.transform.position + offset, source.transform.rotation);
+            clone.transform.localScale = source.transform.localScale;
+
+            Transform[] cloneTs = clone.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < cloneTs.Length; i++)
+            {
+                if (cloneTs[i] != null)
+                    cloneTs[i].gameObject.isStatic = false;
+            }
+
+            var sourceByPath = new Dictionary<string, Transform>(StringComparer.OrdinalIgnoreCase);
+            Transform sourceRoot = source.transform;
+            Transform[] sourceTs = source.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < sourceTs.Length; i++)
+            {
+                Transform t = sourceTs[i];
+                if (t == null) continue;
+                string path = GetRelativePath(sourceRoot, t);
+                if (!string.IsNullOrEmpty(path))
+                    sourceByPath[path] = t;
+            }
+
+            Transform cloneRoot = clone.transform;
+            MeshCollider[] cloneMcs = clone.GetComponentsInChildren<MeshCollider>(true);
+            for (int i = 0; i < cloneMcs.Length; i++)
+            {
+                MeshCollider cloneMc = cloneMcs[i];
+                if (cloneMc == null) continue;
+                string path = GetRelativePath(cloneRoot, cloneMc.transform);
+                if (string.IsNullOrEmpty(path) || !sourceByPath.TryGetValue(path, out Transform srcT))
+                    continue;
+                MeshCollider srcMc = srcT.GetComponent<MeshCollider>();
+                MeshFilter srcFilter = srcT.GetComponent<MeshFilter>();
+                Mesh mesh = srcMc != null && srcMc.sharedMesh != null
+                    ? srcMc.sharedMesh
+                    : srcFilter != null ? srcFilter.sharedMesh : null;
+                if (mesh == null) continue;
+                cloneMc.sharedMesh = mesh;
+                cloneMc.convex = srcMc != null && srcMc.convex;
+                cloneMc.isTrigger = srcMc != null && srcMc.isTrigger;
+            }
+
+            Collider[] cols = clone.GetComponentsInChildren<Collider>(true);
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] != null)
+                    cols[i].enabled = true;
+            }
+
+            Physics.SyncTransforms();
+        }
+
         private static void PrepareClientClone(GameObject clone)
         {
-            foreach (Collider c in clone.GetComponentsInChildren<Collider>(true))
-                if (c != null) UnityEngine.Object.Destroy(c);
+            // Rink clones: combined-mesh colliders are world-baked and would sit on
+            // rink 1. Goal clones must keep posts/frame/trigger/cloth — a pure client
+            // has no server physics scene, so destroying them makes nets visual-only.
+            // Host already simulates posts on PHL_VanillaMultiRink_Server; skip a second set.
+            bool keepGoalColliders = IsGoalClone(clone) && !IsLocalServer();
+            if (!keepGoalColliders)
+            {
+                foreach (Collider c in clone.GetComponentsInChildren<Collider>(true))
+                    if (c != null) UnityEngine.Object.Destroy(c);
+            }
+            else
+            {
+                foreach (Collider col in clone.GetComponentsInChildren<Collider>(true))
+                    if (col != null) col.enabled = true;
+            }
 
             foreach (Renderer r in clone.GetComponentsInChildren<Renderer>(true))
             {
@@ -733,7 +826,7 @@ namespace PHLPracticeModPack
             Light light, Vector3 primaryOrigin, List<Light> sources, HashSet<int> seen)
         {
             if (light == null || light.type == LightType.Directional) return;
-            if (!seen.Add(light.GetInstanceID())) return;
+            if (!seen.Add(light.GetEntityId().GetHashCode())) return;
 
             Vector3 p = light.transform.position - primaryOrigin;
             if (Mathf.Abs(p.x) > 80f || Mathf.Abs(p.z) > 90f || Mathf.Abs(p.y) > 80f) return;
