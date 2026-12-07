@@ -54,6 +54,7 @@ namespace PHLPracticeModPack
             arenaLightSourcesCached = false;
             cachedUseSyntheticFill = false;
             LayoutReady = false;
+            EmptyRinkSimulation.Clear();
             CtuArenaMultiRinkCompat.ClearCloneRootCache();
         }
 
@@ -191,6 +192,7 @@ namespace PHLPracticeModPack
             }
 
             int before = state.CloneCount;
+            int childBefore = state.Root != null ? state.Root.transform.childCount : 0;
             foreach (KeyValuePair<string, GameObject> kv in state.TemplateMap)
             {
                 GameObject src = kv.Value;
@@ -211,6 +213,9 @@ namespace PHLPracticeModPack
             if (state.Role == RinkCloneRole.Client && state.CloneCount > before)
                 state.LightCloneCount += CloneLightsForSlot(
                     state.LevelRoot, state.Root.transform, slot, state.PrimaryOrigin);
+
+            if (state.Role == RinkCloneRole.Server && index > 0 && state.Root != null)
+                EmptyRinkSimulation.Capture(index, state.Root.transform, childBefore);
 
             return state.CloneCount > before;
         }

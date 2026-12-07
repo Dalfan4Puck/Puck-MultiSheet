@@ -35,7 +35,7 @@
     <Compile Include="MultiRinkService.cs" />
     <Compile Include="RinkCommands.cs" />
     <Compile Include="VanillaRinkCloner.cs" />
-    <Compile Include="ArenaLighting.cs" />
+    <Compile Include="EmptyRinkSimulation.cs" />    <Compile Include="ArenaLighting.cs" />
     <Compile Include="ArenaGlare.cs" />
     <Compile Include="CptThinSkaterOverride.cs" />
     <Compile Include="TrlPracticeSmoothnessOverride.cs" />

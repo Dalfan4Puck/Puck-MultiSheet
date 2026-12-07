@@ -62,6 +62,8 @@ namespace PHLPracticeModPack
 
             MultiRinkConfig cfg = MultiRinkConfig.Current;
             int targetIndex = cfg?.Rinks != null ? cfg.Rinks.IndexOf(slot) : -1;
+            if (targetIndex > 0)
+                EmptyRinkSimulation.Wake(targetIndex);
             if (targetIndex >= 0 && IsAlreadyOnRink(clientId, targetIndex, player))
             {
                 message = "";

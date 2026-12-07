@@ -39,6 +39,15 @@ namespace PHLPracticeModPack
             return false;
         }
 
+        internal static bool IsRunningOnRink(int rinkIndex)
+        {
+            if (redByRink.TryGetValue(rinkIndex, out Player red) && IsAlive(red))
+                return true;
+            if (blueByRink.TryGetValue(rinkIndex, out Player blue) && IsAlive(blue))
+                return true;
+            return false;
+        }
+
         internal static void Apply(int rinkIndex, RinkStripMode mode)
         {
             if (mode == RinkStripMode.ComputerGoalies)
@@ -69,6 +78,7 @@ namespace PHLPracticeModPack
         {
             NetworkManager nm = NetworkManager.Singleton;
             if (nm == null || !nm.IsServer) return;
+            EmptyRinkSimulation.Wake(rinkIndex);
             if (!TryGetRinkOrigin(rinkIndex, out Vector3 origin))
             {
                 PracticeLog.Info("[ComputerGoalies] Cannot start — missing rink " + (rinkIndex + 1));

@@ -16,6 +16,8 @@ namespace PHLPracticeModPack
                     return;
             }
 
+            if (ModRuntimeContext.IsDedicatedGameServer)
+                EmptyRinkSimulation.TickServer();
             ModPatchInstaller.TickDeferredInstalls();
             RinkMotdService.Tick();
             RinkStripVote.Tick();

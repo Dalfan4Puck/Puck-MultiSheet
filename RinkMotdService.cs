@@ -129,12 +129,22 @@ namespace PHLPracticeModPack
         {
             int rinkCount = cfg?.Rinks != null ? cfg.Rinks.Count : 0;
             int[] counts = new int[Mathf.Max(rinkCount, 1)];
-            if (rinkCount == 0) return counts;
+            CountPlayersPerRink(cfg, counts);
+            return counts;
+        }
+
+        /// <summary>Same count written into a caller-owned buffer (no allocation).</summary>
+        internal static void CountPlayersPerRink(MultiRinkConfig cfg, int[] counts)
+        {
+            if (counts == null) return;
+            Array.Clear(counts, 0, counts.Length);
+            int rinkCount = cfg?.Rinks != null ? cfg.Rinks.Count : 0;
+            if (rinkCount == 0) return;
 
             try
             {
                 PlayerManager pm = PuckSingletons.Get<PlayerManager>();
-                if (pm == null) return counts;
+                if (pm == null) return;
                 foreach (Player player in PlayerRegistry.GetPlayers())
                 {
                     if (player == null || player.PlayerBody == null) continue;
@@ -152,7 +162,6 @@ namespace PHLPracticeModPack
             {
                 Debug.LogWarning("[PHLPractice] Rink occupancy count failed: " + ex.Message);
             }
-            return counts;
         }
 
         /// <summary>Human players standing on a specific rink (nearest-rink body position).</summary>

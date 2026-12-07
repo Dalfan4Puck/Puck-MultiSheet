@@ -424,6 +424,7 @@ namespace PHLPracticeModPack
         {
             RinkPanelBuilder.CloseStripPracticeMenu();
             ShowScoreboardTab();
+            holdOpen = false;
             try
             {
                 UIManager ui = PuckSingletons.Get<UIManager>();
@@ -472,6 +473,7 @@ namespace PHLPracticeModPack
         internal static void OnScoreboardHidden()
         {
             if (!enabled) return;
+            holdOpen = false;
             ClearBoardVerticalPosition();
             try { ShowScoreboardTab(); }
             catch { }
@@ -496,6 +498,7 @@ namespace PHLPracticeModPack
                 return;
             }
 
+            holdOpen = true;
             PuckApiCompat.SetViewDisplayed(scoreboard, true);
             RestoreSessionTab();
         }
@@ -654,7 +657,6 @@ namespace PHLPracticeModPack
         private static void ShowScoreboardTab()
         {
             menuPaneActive = false;
-            holdOpen = false;
             RinkPanelBuilder.CloseStripPracticeMenu();
 
             if (rinkPane != null)

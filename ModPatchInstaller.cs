@@ -70,7 +70,10 @@ namespace PHLPracticeModPack
             harmony = harmony ?? installedHarmony;
             if (harmony == null) return false;
 
-            if (AccessTools.TypeByName("CompetitivePuckTweaks.src.ArenaUniformScaleRuntimeSync") == null)
+            // AccessTools.TypeByName falls back to scanning every type in every assembly
+            // when the name is missing (~200 ms). This runs every second while CTU is
+            // absent, so use the per-assembly hash lookup instead.
+            if (PuckApiCompat.ResolveType("CompetitivePuckTweaks.src.ArenaUniformScaleRuntimeSync") == null)
                 return false;
 
             if (ModRuntimeContext.IsDedicatedGameServer)
@@ -90,8 +93,7 @@ namespace PHLPracticeModPack
         {
             if (ctuCompatInstalled) return;
 
-            // AccessTools.TypeByName walks every loaded assembly — throttle on client
-            // (locker) and dedicated (CTU folder may load after MultiSheet).
+            // CTU may load after MultiSheet (client locker, dedicated plugin order).
             float now = Time.unscaledTime;
             if (now < nextCtuProbeUnscaled)
                 return;
